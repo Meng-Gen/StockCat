@@ -1,10 +1,16 @@
 #-*- coding: utf-8 -*-
 
+import os
+
 from stockcat.database.postgres_database import PostgresDatabase
 
+DEFAULT_CONNECTION_STRING = "dbname='stockcat' user='stockcat' host='localhost' password='stockcat'"
+
+
 class Database():
-    def __init__(self):
-        self.impl = PostgresDatabase("dbname='stockcat' user='stockcat' host='localhost' password='stockcat'")
+    def __init__(self, connection_string=None):
+        dsn = connection_string or os.environ.get("DATABASE_URL") or DEFAULT_CONNECTION_STRING
+        self.impl = PostgresDatabase(dsn)
 
     def store(self, feed):
         return self.impl.store(feed)
