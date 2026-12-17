@@ -61,7 +61,7 @@ stockcat report --symbol 2330 --json
 stockcat screen --min-revenue-yoy 10 --min-roe 15 --max-debt-ratio 60 --positive-fcf --sort-by roe_pct --limit 20
 ```
 
-You can also run any command via `python3 -m stockcat ...`.
+You can also run any command via `python3 -m stockcat ...` or `python3 main.py ...`.
 
 ## Verification & Offline Unit Tests
 
@@ -69,6 +69,6 @@ You can also run any command via `python3 -m stockcat ...`.
 # Syntax check (Python 3.12+)
 python3 -W error::SyntaxWarning -m compileall -f -q main.py stockcat
 
-# All offline unit tests (common + assemblers + providers + SQLite database + pipeline + analyzer)
-pytest stockcat/tests/unit/common stockcat/tests/unit/assembler stockcat/tests/unit/provider stockcat/tests/unit/database stockcat/tests/unit/pipeline stockcat/tests/unit/analyzer
+# All offline unit tests (configured via pyproject.toml testpaths)
+pytest
 ```

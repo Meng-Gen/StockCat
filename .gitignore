@@ -64,3 +64,16 @@ target/
 
 # Data directory
 stockcat/data/
+
+# Virtual environments & local config
+.venv/
+venv/
+.env
+.pytest_cache/
+
+# Local SQLite database files
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3

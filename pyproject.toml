@@ -26,3 +26,13 @@ stockcat = "stockcat.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["stockcat*"]
+
+[tool.pytest.ini_options]
+testpaths = [
+    "stockcat/tests/unit/common",
+    "stockcat/tests/unit/assembler",
+    "stockcat/tests/unit/provider",
+    "stockcat/tests/unit/database",
+    "stockcat/tests/unit/pipeline",
+    "stockcat/tests/unit/analyzer",
+]
