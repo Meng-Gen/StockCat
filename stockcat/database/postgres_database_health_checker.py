@@ -46,8 +46,7 @@ class PostgresDatabaseHealthChecker():
             raise NoEntryDatabaseError(entry)
 
     def __build_operation(self, entry):
-        keys = entry.keys()
-        keys.sort()
+        keys = sorted(entry.keys())
 
         if keys == ['stmt_date', 'stock_symbol', 'table']:
             return u"select count(1) from %(table)s where stock_symbol = %(stock_symbol)s and stmt_date = %(stmt_date)s"

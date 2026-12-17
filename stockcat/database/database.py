@@ -2,15 +2,40 @@
 
 import os
 
-from stockcat.database.postgres_database import PostgresDatabase
+from stockcat.database.sqlite_database import DEFAULT_SQLITE_PATH, SqliteDatabase
 
-DEFAULT_CONNECTION_STRING = "dbname='stockcat' user='stockcat' host='localhost' password='stockcat'"
+DEFAULT_DATABASE_URL = f"sqlite:///{DEFAULT_SQLITE_PATH}"
+
+
+def _is_postgres_dsn(dsn: str) -> bool:
+    lowered = dsn.strip().lower()
+    return (
+        lowered.startswith("postgresql://")
+        or lowered.startswith("postgres://")
+        or "dbname=" in lowered
+    )
 
 
 class Database():
     def __init__(self, connection_string=None):
-        dsn = connection_string or os.environ.get("DATABASE_URL") or DEFAULT_CONNECTION_STRING
-        self.impl = PostgresDatabase(dsn)
+        dsn = connection_string or os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
+        self.connection_string = dsn
+        if _is_postgres_dsn(dsn):
+            from stockcat.database.postgres_database import PostgresDatabase
+
+            self.impl = PostgresDatabase(dsn)
+        else:
+            self.impl = SqliteDatabase(dsn)
+
+    def close(self):
+        if hasattr(self.impl, "close"):
+            self.impl.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
 
     def store(self, feed):
         return self.impl.store(feed)

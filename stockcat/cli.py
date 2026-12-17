@@ -24,7 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sync_parser = subparsers.add_parser(
         "sync",
-        help="Fetch modern live data (ISIN, FinMind v4, TWSE/TPEx OpenAPI) and optionally store to PostgreSQL.",
+        help="Fetch modern live data (ISIN, FinMind v4, TWSE/TPEx OpenAPI) and optionally store to SQLite/PostgreSQL.",
     )
     sync_parser.add_argument(
         "--dataset",
@@ -78,7 +78,12 @@ def build_parser() -> argparse.ArgumentParser:
     sync_parser.add_argument(
         "--store",
         action="store_true",
-        help="Persist fetched records into PostgreSQL (uses DATABASE_URL or default local DSN).",
+        help="Persist fetched records into database (defaults to SQLite at ./stockcat/data/stockcat.db).",
+    )
+    sync_parser.add_argument(
+        "--database",
+        default=None,
+        help="Database URL/path override (e.g. sqlite:///./stockcat/data/stockcat.db or postgresql://...).",
     )
     sync_parser.add_argument(
         "--json",
@@ -101,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "sync":
         cache_dir = None if args.no_cache else args.cache_dir
-        with ModernSyncService(cache_dir=cache_dir) as service:
+        with ModernSyncService(cache_dir=cache_dir, database_url=args.database) as service:
             feed = service.sync(
                 args.dataset,
                 source=args.source,

@@ -43,6 +43,7 @@ class ModernSyncService:
         finmind_provider: FinMindProvider | None = None,
         openapi_provider: TwseTpexOpenApiProvider | None = None,
         database: Database | None = None,
+        database_url: str | None = None,
         cache_dir: str | Path | None = None,
         api_token: str | None = None,
     ) -> None:
@@ -67,6 +68,7 @@ class ModernSyncService:
             http_client=shared_client,
         )
         self._database = database
+        self._database_url = database_url
 
     def close(self) -> None:
         if self._shared_client is not None:
@@ -170,9 +172,12 @@ class ModernSyncService:
         store: bool = False,
         **fetch_kwargs: Any,
     ) -> AriesFeed:
-        """Fetch a dataset and optionally persist it into PostgreSQL."""
+        """Fetch a dataset and optionally persist it into the configured database."""
         feed = self.fetch(dataset, **fetch_kwargs)
         if store:
-            db = self._database or Database()
-            db.store(feed)
+            if self._database is not None:
+                self._database.store(feed)
+            else:
+                with Database(self._database_url) as db:
+                    db.store(feed)
         return feed
