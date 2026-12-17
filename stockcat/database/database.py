@@ -51,3 +51,9 @@ class Database():
 
     def get_capital_increase_by_surplus(self, stock_symbol):
         return self.impl.get_capital_increase_by_surplus(stock_symbol)
+
+    def get_latest_stmt_date(self, table, stock_symbol):
+        return self.impl.get_latest_stmt_date(table, stock_symbol)
+
+    def get_latest_stmt_dates(self, table):
+        return self.impl.get_latest_stmt_dates(table)

@@ -92,6 +92,8 @@ class ModernSyncService:
         symbols: list[str] | None = None,
         start_date: str | datetime.date | None = None,
         end_date: str | datetime.date | None = None,
+        incremental: bool = False,
+        lookback_days: int = 0,
         market: str = "all",
         common_stocks_only: bool = False,
         use_cache: bool = True,
@@ -142,7 +144,22 @@ class ModernSyncService:
         if not symbols:
             raise ValueError(f"At least one --symbol is required when fetching {dataset!r} from finmind")
 
-        effective_start = start_date or datetime.date(datetime.date.today().year - 1, 1, 1)
+        from stockcat.provider.base import parse_iso_date
+
+        fallback_start = (
+            parse_iso_date(start_date)
+            if start_date is not None
+            else datetime.date(datetime.date.today().year - 1, 1, 1)
+        )
+        assert fallback_start is not None
+
+        latest_dates: dict[str, datetime.date] = {}
+        if incremental:
+            if self._database is not None:
+                latest_dates = self._database.get_latest_stmt_dates(dataset)
+            else:
+                with Database(self._database_url) as db:
+                    latest_dates = db.get_latest_stmt_dates(dataset)
 
         fetcher_map = {
             "operating_revenue": self.finmind_provider.fetch_operating_revenue,
@@ -157,8 +174,17 @@ class ModernSyncService:
         combined: list[dict[str, Any]] = []
         feed_cls: type[AriesFeed] | None = None
         for symbol in symbols:
-            self.logger.info("Fetching %s for %s from FinMind (start=%s)", dataset, symbol, effective_start)
-            feed = fetcher(symbol, effective_start, end_date, use_cache=use_cache)
+            if incremental and symbol in latest_dates:
+                latest = latest_dates[symbol]
+                symbol_start = (
+                    latest - datetime.timedelta(days=lookback_days)
+                    if lookback_days > 0
+                    else latest + datetime.timedelta(days=1)
+                )
+            else:
+                symbol_start = fallback_start
+            self.logger.info("Fetching %s for %s from FinMind (start=%s)", dataset, symbol, symbol_start)
+            feed = fetcher(symbol, symbol_start, end_date, use_cache=use_cache)
             feed_cls = type(feed)
             combined.extend(feed.get())
 

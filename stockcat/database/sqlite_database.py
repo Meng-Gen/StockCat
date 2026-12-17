@@ -256,6 +256,29 @@ class SqliteDatabase:
             rows = conn.execute(sql, (stock_symbol, account)).fetchall()
         return [(row[0], _deserialize_date(row[1]), row[2]) for row in rows]
 
+    def get_latest_stmt_date(self, table: str, stock_symbol: str) -> datetime.date | None:
+        """Return the latest stored stmt_date for a given EAV table and symbol."""
+        if table not in _EAV_TABLES.values():
+            raise ValueError(f"Unknown EAV table: {table!r}")
+        sql = f"SELECT MAX(stmt_date) FROM {table} WHERE stock_symbol = ?"
+        with self._connect() as conn:
+            row = conn.execute(sql, (stock_symbol,)).fetchone()
+        return _deserialize_date(row[0]) if row and row[0] else None
+
+    def get_latest_stmt_dates(self, table: str) -> dict[str, datetime.date]:
+        """Return a mapping of stock_symbol -> latest stmt_date for an EAV table."""
+        if table not in _EAV_TABLES.values():
+            raise ValueError(f"Unknown EAV table: {table!r}")
+        sql = f"SELECT stock_symbol, MAX(stmt_date) FROM {table} GROUP BY stock_symbol"
+        with self._connect() as conn:
+            rows = conn.execute(sql).fetchall()
+        result: dict[str, datetime.date] = {}
+        for symbol, raw_date in rows:
+            parsed = _deserialize_date(raw_date)
+            if parsed is not None:
+                result[symbol] = parsed
+        return result
+
     def query_eav(
         self,
         table: str,

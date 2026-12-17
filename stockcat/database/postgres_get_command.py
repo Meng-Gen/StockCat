@@ -44,3 +44,39 @@ class PostgresGetCommnad():
         connection.commit()
         connection.close()
         return records
+
+    _EAV_TABLES = frozenset({
+        'balance_sheet',
+        'income_statement',
+        'cash_flow',
+        'operating_revenue',
+        'capital_increase_history',
+        'dividend_policy',
+    })
+
+    def get_latest_stmt_date(self, table, stock_symbol):
+        if table not in self._EAV_TABLES:
+            raise ValueError(f"Unknown EAV table: {table!r}")
+        connection = psycopg2.connect(self.connection_string)
+        cursor = connection.cursor()
+        cursor.execute(
+            f"SELECT MAX(stmt_date) FROM {table} WHERE stock_symbol = %(stock_symbol)s",
+            {'stock_symbol': stock_symbol},
+        )
+        row = cursor.fetchone()
+        connection.commit()
+        cursor.close()
+        connection.close()
+        return row[0] if row else None
+
+    def get_latest_stmt_dates(self, table):
+        if table not in self._EAV_TABLES:
+            raise ValueError(f"Unknown EAV table: {table!r}")
+        connection = psycopg2.connect(self.connection_string)
+        cursor = connection.cursor()
+        cursor.execute(f"SELECT stock_symbol, MAX(stmt_date) FROM {table} GROUP BY stock_symbol")
+        rows = cursor.fetchall()
+        connection.commit()
+        cursor.close()
+        connection.close()
+        return {symbol: dt for symbol, dt in rows if dt is not None}

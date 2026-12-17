@@ -22,3 +22,9 @@ class PostgresDatabase():
 
     def get_capital_increase_by_surplus(self, stock_symbol):
         return self.get_command.get_capital_increase_by_surplus(stock_symbol)
+
+    def get_latest_stmt_date(self, table, stock_symbol):
+        return self.get_command.get_latest_stmt_date(table, stock_symbol)
+
+    def get_latest_stmt_dates(self, table):
+        return self.get_command.get_latest_stmt_dates(table)
