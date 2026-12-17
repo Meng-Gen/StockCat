@@ -12,13 +12,13 @@ pip install -e ".[dev]"
 
 Optional environment variables:
 - `FINMIND_API_TOKEN`: Free registered token from [FinMind](https://finmindtrade.com/) (raises quota from 300 to 600 req/hr).
-- `DATABASE_URL`: Database URL used when persisting data.
+- `DATABASE_URL`: Database URL used when persisting or querying data.
   - Defaults to **SQLite** (`sqlite:///./stockcat/data/stockcat.db`, zero server setup, tables auto-initialized from `database/sqlite/init.sql`).
   - Optional **PostgreSQL**: install `pip install -e ".[postgres]"` and set `DATABASE_URL="postgresql://stockcat:stockcat@localhost/stockcat"`.
 
-## Modern Live Data CLI
+## Modern Live Data & Analysis CLI
 
-### Single-dataset sync (`stockcat sync`)
+### 1. Single-dataset sync (`stockcat sync`)
 
 ```bash
 # Official TWSE/TPEx ISIN stock symbol list (HTTPS)
@@ -34,28 +34,34 @@ stockcat sync --dataset dividend_policy --symbol 2330 --start-date 2024-01-01 --
 stockcat sync --dataset operating_revenue --source openapi --market all --store
 ```
 
-### Batch & incremental sync (`stockcat sync-batch`)
+### 2. Batch & incremental sync (`stockcat sync-batch`)
 
 Supports watchlists (`--watchlist`), DB symbol lists (`--from-db`), automatic incremental `start_date` detection (`--incremental`, enabled by default), and resumable JSON checkpoints (exits with code `2` if paused by an upstream rate limit — re-run to resume):
 
 ```bash
 # Sync multiple datasets for a watchlist file (newline/comma separated, # comments allowed)
 stockcat sync-batch \
-  --dataset operating_revenue --dataset income_statement --dataset dividend_policy \
+  --dataset operating_revenue --dataset income_statement --dataset balance_sheet \
+  --dataset cash_flow --dataset dividend_policy \
   --watchlist watchlist.txt \
   --start-date 2024-01-01
 
 # Sync active common stocks from SQLite stock_symbol table (chunked with --max-symbols)
-stockcat sync-batch \
-  --dataset operating_revenue --dataset balance_sheet \
-  --from-db --max-symbols 50 \
-  --start-date 2025-01-01
-
-# Start a fresh run ignoring previous checkpoint, with 90-day lookback for restatements
-stockcat sync-batch --dataset all --symbol 2330 --lookback-days 90 --reset-checkpoint
+stockcat sync-batch --dataset operating_revenue --from-db --max-symbols 50 --start-date 2025-01-01
 ```
 
-You can also run via `python3 -m stockcat ...`.
+### 3. Fundamental report & screening (`stockcat report` / `stockcat screen`)
+
+```bash
+# Print fundamental summary (revenue MoM/YoY/YTD, margins, TTM ROE/EPS, FCF, dividends)
+stockcat report --symbol 2330
+stockcat report --symbol 2330 --json
+
+# Screen and rank stored stocks
+stockcat screen --min-revenue-yoy 10 --min-roe 15 --max-debt-ratio 60 --positive-fcf --sort-by roe_pct --limit 20
+```
+
+You can also run any command via `python3 -m stockcat ...`.
 
 ## Verification & Offline Unit Tests
 
@@ -63,6 +69,6 @@ You can also run via `python3 -m stockcat ...`.
 # Syntax check (Python 3.12+)
 python3 -W error::SyntaxWarning -m compileall -f -q main.py stockcat
 
-# All offline unit tests (common + assemblers + providers + SQLite database + batch pipeline)
-pytest stockcat/tests/unit/common stockcat/tests/unit/assembler stockcat/tests/unit/provider stockcat/tests/unit/database stockcat/tests/unit/pipeline
+# All offline unit tests (common + assemblers + providers + SQLite database + pipeline + analyzer)
+pytest stockcat/tests/unit/common stockcat/tests/unit/assembler stockcat/tests/unit/provider stockcat/tests/unit/database stockcat/tests/unit/pipeline stockcat/tests/unit/analyzer
 ```

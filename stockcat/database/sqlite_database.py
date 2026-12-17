@@ -232,6 +232,37 @@ class SqliteDatabase:
             for row in rows
         ]
 
+    def get_stock_profile(self, stock_symbol: str) -> dict[str, Any] | None:
+        """Return the latest stock_symbol metadata row for a single symbol."""
+        sql = (
+            "SELECT release_date, stock_symbol, stock_name, isin_code, listing_date, "
+            "market_category, industry_category, cfi_code "
+            "FROM stock_symbol WHERE stock_symbol = ? "
+            "ORDER BY release_date DESC LIMIT 1"
+        )
+        with self._connect() as conn:
+            row = conn.execute(sql, (stock_symbol,)).fetchone()
+        if not row:
+            return None
+        return {
+            "release_date": _deserialize_date(row[0]),
+            "stock_symbol": row[1],
+            "stock_name": row[2],
+            "isin_code": row[3],
+            "listing_date": _deserialize_date(row[4]),
+            "market_category": row[5],
+            "industry_category": row[6],
+            "cfi_code": row[7],
+        }
+
+    def get_stored_symbols(self) -> list[str]:
+        """Return sorted unique stock symbols present in any financial or symbol table."""
+        unions = " UNION ".join(f"SELECT DISTINCT stock_symbol FROM {table}" for table in ALL_TABLES)
+        sql = f"SELECT DISTINCT stock_symbol FROM ({unions}) ORDER BY stock_symbol"
+        with self._connect() as conn:
+            rows = conn.execute(sql).fetchall()
+        return [row[0] for row in rows if row[0]]
+
     def get_capital_increase_by_cash(self, stock_symbol: str) -> list[tuple[str, datetime.date | None, float | None]]:
         return self._get_capital_increase(stock_symbol, "現金增資")
 

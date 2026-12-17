@@ -6,6 +6,12 @@ import json
 import sys
 from typing import Any
 
+from stockcat.analyzer.fundamental_analyzer import (
+    SCREEN_SORT_FIELDS,
+    FundamentalAnalyzer,
+    format_screen_results,
+    format_stock_report,
+)
 from stockcat.pipeline.batch_sync import (
     DEFAULT_CHECKPOINT_PATH,
     BatchSyncRunner,
@@ -235,6 +241,101 @@ def build_parser() -> argparse.ArgumentParser:
         dest="as_json",
         help="Print final batch report as JSON.",
     )
+
+    # ── report (fundamental summary for one or more symbols) ───────────────
+    report_parser = subparsers.add_parser(
+        "report",
+        help="Print fundamental analysis report (revenue, margins, ROE, FCF, dividends) from stored data.",
+    )
+    report_parser.add_argument(
+        "--symbol",
+        action="append",
+        dest="symbols",
+        required=True,
+        help="Stock symbol to report (repeatable, e.g. --symbol 2330).",
+    )
+    report_parser.add_argument(
+        "--database",
+        default=None,
+        help="Database URL/path override (defaults to sqlite:///./stockcat/data/stockcat.db).",
+    )
+    report_parser.add_argument(
+        "--months",
+        type=int,
+        default=12,
+        help="Number of recent monthly revenue rows to include in history.",
+    )
+    report_parser.add_argument(
+        "--quarters",
+        type=int,
+        default=8,
+        help="Number of recent quarters to include in financial/cash-flow history.",
+    )
+    report_parser.add_argument(
+        "--years",
+        type=int,
+        default=5,
+        help="Number of recent dividend years to include.",
+    )
+    report_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Print full report(s) as JSON.",
+    )
+
+    # ── screen (filter and rank stored stocks) ─────────────────────────────
+    screen_parser = subparsers.add_parser(
+        "screen",
+        help="Screen and rank stored stocks by fundamental metrics.",
+    )
+    screen_parser.add_argument(
+        "--symbol",
+        action="append",
+        dest="symbols",
+        help="Restrict screening to explicit stock symbols (repeatable).",
+    )
+    screen_parser.add_argument(
+        "--watchlist",
+        default=None,
+        help="Restrict screening to symbols in a watchlist file.",
+    )
+    screen_parser.add_argument(
+        "--database",
+        default=None,
+        help="Database URL/path override (defaults to sqlite:///./stockcat/data/stockcat.db).",
+    )
+    screen_parser.add_argument("--min-revenue-yoy", type=float, default=None, help="Minimum monthly revenue YoY %%.")
+    screen_parser.add_argument("--min-gross-margin", type=float, default=None, help="Minimum latest gross margin %%.")
+    screen_parser.add_argument(
+        "--min-operating-margin", type=float, default=None, help="Minimum latest operating margin %%."
+    )
+    screen_parser.add_argument("--min-roe", type=float, default=None, help="Minimum TTM ROE %%.")
+    screen_parser.add_argument("--max-debt-ratio", type=float, default=None, help="Maximum debt ratio %%.")
+    screen_parser.add_argument(
+        "--min-cash-dividend", type=float, default=None, help="Minimum latest-year cash dividend (TWD/share)."
+    )
+    screen_parser.add_argument(
+        "--positive-fcf", action="store_true", help="Require positive latest Free Cash Flow."
+    )
+    screen_parser.add_argument(
+        "--sort-by",
+        choices=SCREEN_SORT_FIELDS,
+        default="stock_symbol",
+        help="Field to sort results by.",
+    )
+    screen_parser.add_argument(
+        "--asc",
+        action="store_true",
+        help="Sort in ascending order (default: ascending for stock_symbol, descending for metrics).",
+    )
+    screen_parser.add_argument("--limit", type=int, default=None, help="Limit number of rows returned.")
+    screen_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Print screening results as JSON.",
+    )
     return parser
 
 
@@ -332,6 +433,53 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         if report.failed_count > 0:
             return 1
+        return 0
+
+    if args.command == "report":
+        with FundamentalAnalyzer(database_url=args.database) as analyzer:
+            reports = [
+                analyzer.build_report(
+                    sym,
+                    months=args.months,
+                    quarters=args.quarters,
+                    years=args.years,
+                )
+                for sym in args.symbols
+            ]
+
+        if args.as_json:
+            payload: Any = reports[0].to_dict() if len(reports) == 1 else [r.to_dict() for r in reports]
+            print(json.dumps(payload, ensure_ascii=False, indent=2, default=_json_default))
+        else:
+            print("\n\n".join(format_stock_report(r) for r in reports))
+        return 0
+
+    if args.command == "screen":
+        explicit_symbols = (
+            resolve_symbols(symbols=args.symbols, watchlist_path=args.watchlist)
+            if (args.symbols or args.watchlist)
+            else None
+        )
+        descending = False if (args.asc or args.sort_by == "stock_symbol") else True
+        with FundamentalAnalyzer(database_url=args.database) as analyzer:
+            results = analyzer.screen(
+                symbols=explicit_symbols,
+                min_revenue_yoy=args.min_revenue_yoy,
+                min_gross_margin=args.min_gross_margin,
+                min_operating_margin=args.min_operating_margin,
+                min_roe=args.min_roe,
+                max_debt_ratio=args.max_debt_ratio,
+                min_cash_dividend=args.min_cash_dividend,
+                positive_fcf=args.positive_fcf,
+                sort_by=args.sort_by,
+                descending=descending,
+                limit=args.limit,
+            )
+
+        if args.as_json:
+            print(json.dumps([r.to_dict() for r in results], ensure_ascii=False, indent=2))
+        else:
+            print(format_screen_results(results))
         return 0
 
     parser.print_help()

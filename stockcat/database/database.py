@@ -57,3 +57,12 @@ class Database():
 
     def get_latest_stmt_dates(self, table):
         return self.impl.get_latest_stmt_dates(table)
+
+    def query_eav(self, table, *, stock_symbol=None, limit=None):
+        return self.impl.query_eav(table, stock_symbol=stock_symbol, limit=limit)
+
+    def get_stock_profile(self, stock_symbol):
+        return self.impl.get_stock_profile(stock_symbol)
+
+    def get_stored_symbols(self):
+        return self.impl.get_stored_symbols()
