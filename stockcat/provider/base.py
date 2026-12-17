@@ -43,7 +43,7 @@ def parse_number(value: Any) -> float | None:
         return float(value)
 
     text = str(value).strip().replace("\u3000", "")
-    if text in _NULL_TOKENS:
+    if text in _NULL_TOKENS or (text and set(text) <= {"-", "－", "—"}):
         return None
 
     cleaned = text.replace(",", "")
@@ -131,3 +131,106 @@ def parse_roc_date(value: str | None) -> datetime.date | None:
             return datetime.date(year, month, last_day)
 
     return None
+
+
+def week_start_date(d: datetime.date) -> datetime.date:
+    """Return the Monday of the ISO week containing ``d``."""
+    return d - datetime.timedelta(days=d.weekday())
+
+
+def aggregate_daily_to_weekly_prices(entries: list[dict[str, Any]] | tuple[dict[str, Any], ...]) -> list[dict[str, Any]]:
+    """Aggregate daily OHLCV dicts into one ISO-week OHLCV bar per (week_date, stock_symbol)."""
+    grouped: dict[tuple[datetime.date, str], list[dict[str, Any]]] = {}
+    for entry in entries:
+        trade_date = parse_iso_date(entry.get("trade_date"))
+        symbol = str(entry.get("stock_symbol", "")).strip()
+        if trade_date is None or not symbol:
+            continue
+        wk = parse_iso_date(entry.get("week_date")) or week_start_date(trade_date)
+        grouped.setdefault((wk, symbol), []).append({**entry, "trade_date": trade_date, "stock_symbol": symbol})
+
+    weekly: list[dict[str, Any]] = []
+    for (wk, symbol), days in sorted(grouped.items(), key=lambda item: (item[0][1], item[0][0])):
+        days.sort(key=lambda r: r["trade_date"])
+        valid = [
+            r for r in days if r.get("close_price") is not None and float(r["close_price"]) > 0
+        ]
+        if valid:
+            latest_trade_date = valid[-1]["trade_date"]
+            open_candidates = [
+                float(r["open_price"])
+                for r in valid
+                if r.get("open_price") is not None and float(r["open_price"]) > 0
+            ]
+            open_price: float | None = open_candidates[0] if open_candidates else float(valid[0]["close_price"])
+            high_price: float | None = max(
+                float(r["high_price"])
+                if r.get("high_price") is not None and float(r["high_price"]) > 0
+                else float(r["close_price"])
+                for r in valid
+            )
+            low_price: float | None = min(
+                float(r["low_price"])
+                if r.get("low_price") is not None and float(r["low_price"]) > 0
+                else float(r["close_price"])
+                for r in valid
+            )
+            close_price: float | None = float(valid[-1]["close_price"])
+            spreads = [float(r["spread"]) for r in valid if r.get("spread") is not None]
+            spread: float | None = round(sum(spreads), 4) if spreads else None
+        else:
+            latest_trade_date = days[-1]["trade_date"]
+            open_price = None
+            high_price = None
+            low_price = None
+            close_price = None
+            spread = None
+
+        volumes = [float(r["volume"]) for r in days if r.get("volume") is not None]
+        turnovers = [float(r["turnover"]) for r in days if r.get("turnover") is not None]
+
+        weekly.append(
+            {
+                "week_date": wk,
+                "trade_date": latest_trade_date,
+                "stock_symbol": symbol,
+                "open_price": open_price,
+                "high_price": high_price,
+                "low_price": low_price,
+                "close_price": close_price,
+                "volume": sum(volumes) if volumes else None,
+                "turnover": sum(turnovers) if turnovers else None,
+                "spread": spread,
+            }
+        )
+    return weekly
+
+
+def aggregate_daily_to_weekly_valuation(
+    entries: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+) -> list[dict[str, Any]]:
+    """Collapse daily valuation dicts to the latest trading day per (week_date, stock_symbol)."""
+    latest_by_week: dict[tuple[datetime.date, str], dict[str, Any]] = {}
+    for entry in entries:
+        trade_date = parse_iso_date(entry.get("trade_date"))
+        symbol = str(entry.get("stock_symbol", "")).strip()
+        if trade_date is None or not symbol:
+            continue
+        wk = parse_iso_date(entry.get("week_date")) or week_start_date(trade_date)
+        key = (wk, symbol)
+        existing = latest_by_week.get(key)
+        if existing is None or trade_date >= existing["trade_date"]:
+            latest_by_week[key] = {
+                "week_date": wk,
+                "trade_date": trade_date,
+                "stock_symbol": symbol,
+                "pe_ratio": entry.get("pe_ratio"),
+                "pb_ratio": entry.get("pb_ratio"),
+                "dividend_yield": entry.get("dividend_yield"),
+            }
+
+    return [
+        latest_by_week[k]
+        for k in sorted(latest_by_week.keys(), key=lambda item: (item[1], item[0]))
+    ]
+

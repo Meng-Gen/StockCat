@@ -26,12 +26,16 @@ stockcat sync --dataset stock_symbol --source isin --common-stocks-only --store
 
 # Historical or incremental single-symbol fetch via FinMind v4
 stockcat sync --dataset operating_revenue --symbol 2330 --start-date 2025-01-01 --store
+stockcat sync --dataset weekly_price --symbol 2330 --start-date 2025-01-01 --store   # lightweight weekly OHLCV (or use daily_price)
+stockcat sync --dataset valuation --symbol 2330 --start-date 2025-01-01 --store      # weekly P/E, P/B, dividend yield
 stockcat sync --dataset operating_revenue --symbol 2330 --incremental --store
 stockcat sync --dataset income_statement --symbol 2330 --start-date 2025-01-01 --limit 5
 stockcat sync --dataset dividend_policy --symbol 2330 --start-date 2024-01-01 --json
 
 # Zero-auth latest-period whole-market snapshot via TWSE / TPEx OpenAPI
 stockcat sync --dataset operating_revenue --source openapi --market all --store
+stockcat sync --dataset weekly_price --source openapi --market all --store
+stockcat sync --dataset valuation --source openapi --market all --store
 ```
 
 ### 2. Batch & incremental sync (`stockcat sync-batch`)
@@ -42,7 +46,7 @@ Supports watchlists (`--watchlist`), DB symbol lists (`--from-db`), automatic in
 # Sync multiple datasets for a watchlist file (newline/comma separated, # comments allowed)
 stockcat sync-batch \
   --dataset operating_revenue --dataset income_statement --dataset balance_sheet \
-  --dataset cash_flow --dataset dividend_policy \
+  --dataset cash_flow --dataset dividend_policy --dataset weekly_price --dataset valuation \
   --watchlist watchlist.txt \
   --start-date 2024-01-01
 
@@ -50,15 +54,18 @@ stockcat sync-batch \
 stockcat sync-batch --dataset operating_revenue --from-db --max-symbols 50 --start-date 2025-01-01
 ```
 
-### 3. Fundamental report & screening (`stockcat report` / `stockcat screen`)
+### 3. Fundamental & valuation report / screening (`stockcat report` / `stockcat screen`)
 
 ```bash
-# Print fundamental summary (revenue MoM/YoY/YTD, margins, TTM ROE/EPS, FCF, dividends)
+# Print fundamental & valuation summary (price, P/E, P/B, yield, 52w range, revenue, margins, ROE, FCF, dividends)
 stockcat report --symbol 2330
 stockcat report --symbol 2330 --json
 
-# Screen and rank stored stocks
-stockcat screen --min-revenue-yoy 10 --min-roe 15 --max-debt-ratio 60 --positive-fcf --sort-by roe_pct --limit 20
+# Screen and rank stored stocks by fundamentals and valuation multiples
+stockcat screen \
+  --max-pe 18 --max-pb 3 --min-dividend-yield 3.5 \
+  --min-revenue-yoy 10 --min-roe 15 --max-debt-ratio 60 --positive-fcf \
+  --sort-by dividend_yield_pct --limit 20
 ```
 
 You can also run any command via `python3 -m stockcat ...` or `python3 main.py ...`.

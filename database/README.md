@@ -28,6 +28,9 @@ Tables (All Backends)
 5. `cash_flow` — Quarterly cash flow line items
 6. `dividend_policy` — Cash/stock dividends and payout ratios
 7. `capital_increase_history` — Capital increase history (`現金增資`, `盈餘轉增資`, `公積及其他`)
+8. `daily_price` — Daily OHLCV market prices (`trade_date`, `stock_symbol`, `open_price`, `high_price`, `low_price`, `close_price`, `volume`, `turnover`, `spread`)
+9. `weekly_price` — Weekly ISO-week OHLCV bars (`week_date`, `trade_date`, `stock_symbol`, `open_price`, `high_price`, `low_price`, `close_price`, `volume`, `turnover`, `spread`)
+10. `valuation` — Weekly valuation multiples, latest reading per ISO week (`week_date`, `trade_date`, `stock_symbol`, `pe_ratio`, `pb_ratio`, `dividend_yield`)
 
 Management Tools
 ----------------

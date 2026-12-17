@@ -45,22 +45,26 @@ class PostgresGetCommnad():
         connection.close()
         return records
 
-    _EAV_TABLES = frozenset({
-        'balance_sheet',
-        'income_statement',
-        'cash_flow',
-        'operating_revenue',
-        'capital_increase_history',
-        'dividend_policy',
-    })
+    _DATE_COLUMN_BY_TABLE = {
+        'balance_sheet': 'stmt_date',
+        'income_statement': 'stmt_date',
+        'cash_flow': 'stmt_date',
+        'operating_revenue': 'stmt_date',
+        'capital_increase_history': 'stmt_date',
+        'dividend_policy': 'stmt_date',
+        'daily_price': 'trade_date',
+        'weekly_price': 'trade_date',
+        'valuation': 'trade_date',
+    }
 
     def get_latest_stmt_date(self, table, stock_symbol):
-        if table not in self._EAV_TABLES:
-            raise ValueError(f"Unknown EAV table: {table!r}")
+        date_col = self._DATE_COLUMN_BY_TABLE.get(table)
+        if date_col is None:
+            raise ValueError(f"Unknown time-series table: {table!r}")
         connection = psycopg2.connect(self.connection_string)
         cursor = connection.cursor()
         cursor.execute(
-            f"SELECT MAX(stmt_date) FROM {table} WHERE stock_symbol = %(stock_symbol)s",
+            f"SELECT MAX({date_col}) FROM {table} WHERE stock_symbol = %(stock_symbol)s",
             {'stock_symbol': stock_symbol},
         )
         row = cursor.fetchone()
@@ -70,11 +74,12 @@ class PostgresGetCommnad():
         return row[0] if row else None
 
     def get_latest_stmt_dates(self, table):
-        if table not in self._EAV_TABLES:
-            raise ValueError(f"Unknown EAV table: {table!r}")
+        date_col = self._DATE_COLUMN_BY_TABLE.get(table)
+        if date_col is None:
+            raise ValueError(f"Unknown time-series table: {table!r}")
         connection = psycopg2.connect(self.connection_string)
         cursor = connection.cursor()
-        cursor.execute(f"SELECT stock_symbol, MAX(stmt_date) FROM {table} GROUP BY stock_symbol")
+        cursor.execute(f"SELECT stock_symbol, MAX({date_col}) FROM {table} GROUP BY stock_symbol")
         rows = cursor.fetchall()
         connection.commit()
         cursor.close()

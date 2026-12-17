@@ -219,6 +219,158 @@ class SqliteDatabaseTest(unittest.TestCase):
                     self.assertIsInstance(db.impl, SqliteDatabase)
                     db.impl.check_connection()
 
+    def test_store_upsert_and_query_daily_price_and_valuation(self):
+        from stockcat.feed.daily_price_feed import DailyPriceFeed
+        from stockcat.feed.valuation_feed import ValuationFeed
+        from stockcat.feed.weekly_price_feed import WeeklyPriceFeed
+
+        with SqliteDatabase(":memory:") as db:
+            self.assertEqual(len(ALL_TABLES), 10)
+            db.store(
+                DailyPriceFeed(
+                    (
+                        {
+                            "trade_date": datetime.date(2026, 11, 17),
+                            "stock_symbol": "2330",
+                            "open_price": 1020.0,
+                            "high_price": 1040.0,
+                            "low_price": 1015.0,
+                            "close_price": 1035.0,
+                            "volume": 30000000,
+                            "turnover": 31000000000.0,
+                            "spread": 5.0,
+                        },
+                        {
+                            "trade_date": datetime.date(2026, 11, 18),
+                            "stock_symbol": "2330",
+                            "open_price": 1040.0,
+                            "high_price": 1055.0,
+                            "low_price": 1035.0,
+                            "close_price": 1050.0,
+                            "volume": 35000000,
+                            "turnover": 36750000000.0,
+                            "spread": 15.0,
+                        },
+                    )
+                )
+            )
+            # Upsert same (trade_date, stock_symbol) with revised close
+            db.store(
+                DailyPriceFeed(
+                    (
+                        {
+                            "trade_date": datetime.date(2026, 11, 18),
+                            "stock_symbol": "2330",
+                            "open_price": 1040.0,
+                            "high_price": 1060.0,
+                            "low_price": 1035.0,
+                            "close_price": 1055.0,
+                            "volume": 35500000,
+                            "turnover": 37000000000.0,
+                            "spread": 20.0,
+                        },
+                    )
+                )
+            )
+            prices = db.query_daily_price("2330")
+            self.assertEqual(len(prices), 2)
+            self.assertEqual(prices[0]["trade_date"], datetime.date(2026, 11, 18))
+            self.assertEqual(prices[0]["close_price"], 1055.0)
+            self.assertEqual(len(db.query_daily_price("2330", limit=1)), 1)
+            self.assertEqual(db.get_latest_stmt_date("daily_price", "2330"), datetime.date(2026, 11, 18))
+            self.assertEqual(db.get_latest_stmt_dates("daily_price"), {"2330": datetime.date(2026, 11, 18)})
+
+            # Weekly price: mid-week Wed bar upserted by Fri bar in the same ISO week (2026-11-16)
+            db.store(
+                WeeklyPriceFeed(
+                    (
+                        {
+                            "week_date": datetime.date(2026, 11, 16),
+                            "trade_date": datetime.date(2026, 11, 18),
+                            "stock_symbol": "2330",
+                            "open_price": 1020.0,
+                            "high_price": 1055.0,
+                            "low_price": 1015.0,
+                            "close_price": 1050.0,
+                            "volume": 65000000,
+                            "turnover": 67750000000.0,
+                            "spread": 20.0,
+                        },
+                    )
+                )
+            )
+            db.store(
+                WeeklyPriceFeed(
+                    (
+                        {
+                            "trade_date": datetime.date(2026, 11, 20),
+                            "stock_symbol": "2330",
+                            "open_price": 1020.0,
+                            "high_price": 1070.0,
+                            "low_price": 1015.0,
+                            "close_price": 1065.0,
+                            "volume": 110000000,
+                            "turnover": 115000000000.0,
+                            "spread": 35.0,
+                        },
+                    )
+                )
+            )
+            weekly = db.query_weekly_price("2330")
+            self.assertEqual(len(weekly), 1)
+            self.assertEqual(weekly[0]["week_date"], datetime.date(2026, 11, 16))
+            self.assertEqual(weekly[0]["trade_date"], datetime.date(2026, 11, 20))
+            self.assertEqual(weekly[0]["close_price"], 1065.0)
+            self.assertEqual(db.get_latest_stmt_date("weekly_price", "2330"), datetime.date(2026, 11, 20))
+
+            # Weekly valuation: Wed -> Fri updates same week; older Tue must NOT overwrite Fri
+            db.store(
+                ValuationFeed(
+                    (
+                        {
+                            "trade_date": datetime.date(2026, 11, 18),
+                            "stock_symbol": "2330",
+                            "pe_ratio": 22.83,
+                            "pb_ratio": 6.45,
+                            "dividend_yield": 1.81,
+                        },
+                    )
+                )
+            )
+            db.store(
+                ValuationFeed(
+                    (
+                        {
+                            "trade_date": datetime.date(2026, 11, 20),
+                            "stock_symbol": "2330",
+                            "pe_ratio": 23.10,
+                            "pb_ratio": 6.50,
+                            "dividend_yield": 1.80,
+                        },
+                    )
+                )
+            )
+            db.store(
+                ValuationFeed(
+                    (
+                        {
+                            "trade_date": datetime.date(2026, 11, 17),
+                            "stock_symbol": "2330",
+                            "pe_ratio": 20.00,
+                            "pb_ratio": 5.90,
+                            "dividend_yield": 2.00,
+                        },
+                    )
+                )
+            )
+            vals = db.query_valuation("2330")
+            self.assertEqual(len(vals), 1)
+            self.assertEqual(vals[0]["week_date"], datetime.date(2026, 11, 16))
+            self.assertEqual(vals[0]["trade_date"], datetime.date(2026, 11, 20))
+            self.assertEqual(vals[0]["pe_ratio"], 23.10)
+            self.assertEqual(db.get_latest_stmt_date("valuation", "2330"), datetime.date(2026, 11, 20))
+            self.assertEqual(db.get_latest_stmt_dates("valuation"), {"2330": datetime.date(2026, 11, 20)})
+
 
 if __name__ == "__main__":
     unittest.main()

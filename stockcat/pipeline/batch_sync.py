@@ -14,7 +14,7 @@ from stockcat.pipeline.modern_sync import (
     SUPPORTED_DATASETS,
     ModernSyncService,
 )
-from stockcat.provider.base import RateLimitError, parse_iso_date
+from stockcat.provider.base import RateLimitError, parse_iso_date, week_start_date
 
 DEFAULT_CHECKPOINT_PATH = "./stockcat/data/checkpoints/batch_sync.json"
 
@@ -26,6 +26,9 @@ _PER_SYMBOL_DATASETS = frozenset(
         "cash_flow",
         "dividend_policy",
         "capital_increase_history",
+        "daily_price",
+        "weekly_price",
+        "valuation",
     }
 )
 _SYMBOL_SPLIT_RE = re.compile(r"[\s,]+")
@@ -300,19 +303,30 @@ class BatchSyncRunner:
                 task_start: datetime.date | None = fallback_start
                 if symbol is not None and incremental:
                     latest = latest_dates_by_dataset.get(ds, {}).get(symbol)
-                    task_start = compute_incremental_start_date(
-                        latest,
-                        fallback_start_date=fallback_start,
-                        lookback_days=lookback_days,
-                    )
-                    if parsed_end is not None and task_start > parsed_end:
-                        report.skipped_count += 1
-                        self.checkpoint.mark_completed(task_key, 0)
-                        self.checkpoint.save()
-                        self._emit(
-                            f"[{idx}/{len(tasks)}] SKIP {task_key} (up to date: latest={latest})"
+                    if ds == "weekly_price" and latest is not None and lookback_days == 0:
+                        if parsed_end is not None and latest >= parsed_end:
+                            report.skipped_count += 1
+                            self.checkpoint.mark_completed(task_key, 0)
+                            self.checkpoint.save()
+                            self._emit(
+                                f"[{idx}/{len(tasks)}] SKIP {task_key} (up to date: latest={latest})"
+                            )
+                            continue
+                        task_start = week_start_date(latest)
+                    else:
+                        task_start = compute_incremental_start_date(
+                            latest,
+                            fallback_start_date=fallback_start,
+                            lookback_days=lookback_days,
                         )
-                        continue
+                        if parsed_end is not None and task_start > parsed_end:
+                            report.skipped_count += 1
+                            self.checkpoint.mark_completed(task_key, 0)
+                            self.checkpoint.save()
+                            self._emit(
+                                f"[{idx}/{len(tasks)}] SKIP {task_key} (up to date: latest={latest})"
+                            )
+                            continue
 
                 try:
                     feed = self.sync_service.fetch(

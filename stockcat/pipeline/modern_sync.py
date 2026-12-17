@@ -20,6 +20,9 @@ SUPPORTED_DATASETS = (
     "cash_flow",
     "dividend_policy",
     "capital_increase_history",
+    "daily_price",
+    "weekly_price",
+    "valuation",
 )
 
 DEFAULT_SOURCE_BY_DATASET: dict[str, str] = {
@@ -30,6 +33,9 @@ DEFAULT_SOURCE_BY_DATASET: dict[str, str] = {
     "cash_flow": "finmind",
     "dividend_policy": "finmind",
     "capital_increase_history": "finmind",
+    "daily_price": "finmind",
+    "weekly_price": "finmind",
+    "valuation": "finmind",
 }
 
 
@@ -134,6 +140,21 @@ class ModernSyncService:
                 )
             if dataset == "dividend_policy":
                 return self.openapi_provider.fetch_latest_dividends(use_cache=use_cache)
+            if dataset == "daily_price":
+                return self.openapi_provider.fetch_latest_daily_price(
+                    market=market,
+                    use_cache=use_cache,
+                )
+            if dataset == "weekly_price":
+                return self.openapi_provider.fetch_latest_weekly_price(
+                    market=market,
+                    use_cache=use_cache,
+                )
+            if dataset == "valuation":
+                return self.openapi_provider.fetch_latest_valuation(
+                    market=market,
+                    use_cache=use_cache,
+                )
             raise ValueError(
                 f"OpenAPI snapshot source does not support dataset {dataset!r}; use --source finmind"
             )
@@ -144,7 +165,7 @@ class ModernSyncService:
         if not symbols:
             raise ValueError(f"At least one --symbol is required when fetching {dataset!r} from finmind")
 
-        from stockcat.provider.base import parse_iso_date
+        from stockcat.provider.base import parse_iso_date, week_start_date
 
         fallback_start = (
             parse_iso_date(start_date)
@@ -168,6 +189,9 @@ class ModernSyncService:
             "cash_flow": self.finmind_provider.fetch_cash_flow,
             "dividend_policy": self.finmind_provider.fetch_dividend_policy,
             "capital_increase_history": self.finmind_provider.fetch_capital_increase_history,
+            "daily_price": self.finmind_provider.fetch_daily_price,
+            "weekly_price": self.finmind_provider.fetch_weekly_price,
+            "valuation": self.finmind_provider.fetch_valuation,
         }
         fetcher = fetcher_map[dataset]
 
@@ -176,11 +200,13 @@ class ModernSyncService:
         for symbol in symbols:
             if incremental and symbol in latest_dates:
                 latest = latest_dates[symbol]
-                symbol_start = (
-                    latest - datetime.timedelta(days=lookback_days)
-                    if lookback_days > 0
-                    else latest + datetime.timedelta(days=1)
-                )
+                if lookback_days > 0:
+                    symbol_start = latest - datetime.timedelta(days=lookback_days)
+                elif dataset == "weekly_price":
+                    # Re-fetch from Monday so an incomplete current week gets full OHLCV
+                    symbol_start = week_start_date(latest)
+                else:
+                    symbol_start = latest + datetime.timedelta(days=1)
             else:
                 symbol_start = fallback_start
             self.logger.info("Fetching %s for %s from FinMind (start=%s)", dataset, symbol, symbol_start)

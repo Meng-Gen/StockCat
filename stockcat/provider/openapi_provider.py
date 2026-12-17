@@ -3,11 +3,16 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
+from stockcat.feed.daily_price_feed import DailyPriceFeed
 from stockcat.feed.dividend_policy_feed import DividendPolicyFeed
 from stockcat.feed.operating_revenue_feed import OperatingRevenueFeed
 from stockcat.feed.stock_symbol_feed import StockSymbolFeed
+from stockcat.feed.valuation_feed import ValuationFeed
+from stockcat.feed.weekly_price_feed import WeeklyPriceFeed
 from stockcat.provider.base import (
     ApiResponseError,
+    aggregate_daily_to_weekly_prices,
+    aggregate_daily_to_weekly_valuation,
     clean_record_keys,
     parse_number,
     parse_roc_date,
@@ -188,6 +193,86 @@ class TwseTpexOpenApiProvider:
                     }
                 )
         return DividendPolicyFeed(tuple(entries))
+
+    def fetch_latest_daily_price(
+        self,
+        market: str = "all",
+        *,
+        use_cache: bool = True,
+    ) -> DailyPriceFeed:
+        """Fetch latest daily OHLCV snapshot from TWSE STOCK_DAY_ALL and/or TPEx close quotes."""
+        endpoints = self._select_endpoints(
+            market,
+            twse_url=f"{self.twse_base_url}/exchangeReport/STOCK_DAY_ALL",
+            tpex_url=f"{self.tpex_base_url}/tpex_mainboard_daily_close_quotes",
+        )
+        entries: list[dict[str, Any]] = []
+        for _mkt, url in endpoints:
+            rows = self._fetch_json_list(url, use_cache=use_cache)
+            for raw_row in rows:
+                row = clean_record_keys(raw_row)
+                symbol = self._first_non_empty(row, "Code", "SecuritiesCompanyCode")
+                if not symbol:
+                    continue
+                trade_date = parse_roc_date(self._first_non_empty(row, "Date")) or datetime.date.today()
+                entries.append(
+                    {
+                        "trade_date": trade_date,
+                        "stock_symbol": symbol,
+                        "open_price": parse_number(self._first_non_empty(row, "OpeningPrice", "Open")),
+                        "high_price": parse_number(self._first_non_empty(row, "HighestPrice", "High")),
+                        "low_price": parse_number(self._first_non_empty(row, "LowestPrice", "Low")),
+                        "close_price": parse_number(self._first_non_empty(row, "ClosingPrice", "Close")),
+                        "volume": parse_number(self._first_non_empty(row, "TradeVolume", "TradingShares")),
+                        "turnover": parse_number(self._first_non_empty(row, "TradeValue", "TransactionAmount")),
+                        "spread": parse_number(self._first_non_empty(row, "Change")),
+                    }
+                )
+        return DailyPriceFeed(tuple(entries))
+
+    def fetch_latest_weekly_price(
+        self,
+        market: str = "all",
+        *,
+        use_cache: bool = True,
+    ) -> WeeklyPriceFeed:
+        """Fetch latest daily OHLCV snapshot and normalize to current ISO-week bars."""
+        daily_feed = self.fetch_latest_daily_price(market=market, use_cache=use_cache)
+        return WeeklyPriceFeed(tuple(aggregate_daily_to_weekly_prices(daily_feed.get())))
+
+    def fetch_latest_valuation(
+        self,
+        market: str = "all",
+        *,
+        use_cache: bool = True,
+    ) -> ValuationFeed:
+        """Fetch latest P/E, P/B, and dividend yield snapshot normalized to weekly valuation rows."""
+        endpoints = self._select_endpoints(
+            market,
+            twse_url=f"{self.twse_base_url}/exchangeReport/BWIBBU_ALL",
+            tpex_url=f"{self.tpex_base_url}/tpex_mainboard_peratio_analysis",
+        )
+        entries: list[dict[str, Any]] = []
+        for _mkt, url in endpoints:
+            rows = self._fetch_json_list(url, use_cache=use_cache)
+            for raw_row in rows:
+                row = clean_record_keys(raw_row)
+                symbol = self._first_non_empty(row, "Code", "SecuritiesCompanyCode")
+                if not symbol:
+                    continue
+                trade_date = parse_roc_date(self._first_non_empty(row, "Date")) or datetime.date.today()
+                entries.append(
+                    {
+                        "trade_date": trade_date,
+                        "stock_symbol": symbol,
+                        "pe_ratio": parse_number(self._first_non_empty(row, "PEratio", "PriceEarningRatio")),
+                        "pb_ratio": parse_number(self._first_non_empty(row, "PBratio", "PriceBookRatio")),
+                        "dividend_yield": parse_number(
+                            self._first_non_empty(row, "DividendYield", "YieldRatio")
+                        ),
+                    }
+                )
+        return ValuationFeed(tuple(aggregate_daily_to_weekly_valuation(entries)))
 
     def _fetch_json_list(self, url: str, *, use_cache: bool) -> list[dict[str, Any]]:
         payload = self.http_client.get_json(url, use_cache=use_cache)

@@ -135,3 +135,67 @@ CREATE TABLE IF NOT EXISTS dividend_policy
 
 CREATE INDEX IF NOT EXISTS idx_dividend_policy_symbol_date
   ON dividend_policy (stock_symbol, stmt_date);
+
+--------------------------------------------------------------------------------
+-- Table: daily_price
+--------------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS daily_price
+(
+  creation_dt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  trade_date TEXT NOT NULL,
+  stock_symbol TEXT NOT NULL,
+  open_price REAL,
+  high_price REAL,
+  low_price REAL,
+  close_price REAL,
+  volume REAL,
+  turnover REAL,
+  spread REAL,
+  CONSTRAINT daily_price_unique_key UNIQUE (trade_date, stock_symbol)
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_price_symbol_date
+  ON daily_price (stock_symbol, trade_date);
+
+--------------------------------------------------------------------------------
+-- Table: weekly_price
+--------------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS weekly_price
+(
+  creation_dt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  week_date TEXT NOT NULL,
+  trade_date TEXT NOT NULL,
+  stock_symbol TEXT NOT NULL,
+  open_price REAL,
+  high_price REAL,
+  low_price REAL,
+  close_price REAL,
+  volume REAL,
+  turnover REAL,
+  spread REAL,
+  CONSTRAINT weekly_price_unique_key UNIQUE (week_date, stock_symbol)
+);
+
+CREATE INDEX IF NOT EXISTS idx_weekly_price_symbol_date
+  ON weekly_price (stock_symbol, week_date);
+
+--------------------------------------------------------------------------------
+-- Table: valuation (weekly — latest reading per ISO week)
+--------------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS valuation
+(
+  creation_dt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  week_date TEXT NOT NULL,
+  trade_date TEXT NOT NULL,
+  stock_symbol TEXT NOT NULL,
+  pe_ratio REAL,
+  pb_ratio REAL,
+  dividend_yield REAL,
+  CONSTRAINT valuation_unique_key UNIQUE (week_date, stock_symbol)
+);
+
+CREATE INDEX IF NOT EXISTS idx_valuation_symbol_date
+  ON valuation (stock_symbol, week_date);

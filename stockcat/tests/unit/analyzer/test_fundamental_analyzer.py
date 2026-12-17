@@ -386,6 +386,242 @@ class FundamentalAnalyzerTest(unittest.TestCase):
             self.assertEqual(len(parsed_screen), 1)
             self.assertEqual(parsed_screen[0]["stock_symbol"], "2330")
 
+    def test_market_valuation_ignores_zero_close_and_screens_by_pe_pb_yield(self):
+        from stockcat.feed.daily_price_feed import DailyPriceFeed
+        from stockcat.feed.valuation_feed import ValuationFeed
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_url = f"sqlite:///{Path(tmpdir) / 'phase7.db'}"
+            with Database(db_url) as db:
+                _seed_sample_db(db)
+                db.store(
+                    DailyPriceFeed(
+                        (
+                            # Older than 52w — should be excluded from 52w high/low
+                            {
+                                "trade_date": datetime.date(2025, 1, 10),
+                                "stock_symbol": "2330",
+                                "open_price": 500.0,
+                                "high_price": 1500.0,
+                                "low_price": 400.0,
+                                "close_price": 500.0,
+                                "volume": 10000,
+                                "turnover": 5000000.0,
+                                "spread": 0.0,
+                            },
+                            # 3M prior (~90d before 2026-11-18)
+                            {
+                                "trade_date": datetime.date(2026, 8, 18),
+                                "stock_symbol": "2330",
+                                "open_price": 790.0,
+                                "high_price": 810.0,
+                                "low_price": 780.0,
+                                "close_price": 800.0,
+                                "volume": 20000,
+                                "turnover": 16000000.0,
+                                "spread": 5.0,
+                            },
+                            # 1M prior (~30d before 2026-11-18)
+                            {
+                                "trade_date": datetime.date(2026, 10, 16),
+                                "stock_symbol": "2330",
+                                "open_price": 990.0,
+                                "high_price": 1010.0,
+                                "low_price": 980.0,
+                                "close_price": 1000.0,
+                                "volume": 25000,
+                                "turnover": 25000000.0,
+                                "spread": 10.0,
+                            },
+                            # Latest valid trade day
+                            {
+                                "trade_date": datetime.date(2026, 11, 18),
+                                "stock_symbol": "2330",
+                                "open_price": 1080.0,
+                                "high_price": 1120.0,
+                                "low_price": 1070.0,
+                                "close_price": 1100.0,
+                                "volume": 35000,
+                                "turnover": 38500000.0,
+                                "spread": 20.0,
+                            },
+                            # Suspended / zero-trade day after latest valid day — MUST be ignored
+                            {
+                                "trade_date": datetime.date(2026, 11, 19),
+                                "stock_symbol": "2330",
+                                "open_price": 0.0,
+                                "high_price": 0.0,
+                                "low_price": 0.0,
+                                "close_price": 0.0,
+                                "volume": 0,
+                                "turnover": 0.0,
+                                "spread": 0.0,
+                            },
+                            # 9999 price
+                            {
+                                "trade_date": datetime.date(2026, 11, 18),
+                                "stock_symbol": "9999",
+                                "open_price": 20.0,
+                                "high_price": 21.0,
+                                "low_price": 19.5,
+                                "close_price": 20.0,
+                                "volume": 1000,
+                                "turnover": 20000.0,
+                                "spread": -0.5,
+                            },
+                        )
+                    )
+                )
+                db.store(
+                    ValuationFeed(
+                        (
+                            {
+                                "trade_date": datetime.date(2026, 11, 18),
+                                "stock_symbol": "2330",
+                                "pe_ratio": 14.5,
+                                "pb_ratio": 3.2,
+                                "dividend_yield": 4.2,
+                            },
+                            # 9999 has P/E = 0.0 (loss-making) — should NOT pass max_pe=15
+                            {
+                                "trade_date": datetime.date(2026, 11, 18),
+                                "stock_symbol": "9999",
+                                "pe_ratio": 0.0,
+                                "pb_ratio": 0.9,
+                                "dividend_yield": 1.0,
+                            },
+                        )
+                    )
+                )
+
+                analyzer = FundamentalAnalyzer(database=db)
+                report = analyzer.build_report("2330")
+                self.assertEqual(report.market.latest_trade_date, datetime.date(2026, 11, 18))
+                self.assertEqual(report.market.close_price, 1100.0)
+                self.assertEqual(report.market.spread, 20.0)
+                self.assertEqual(report.market.pe_ratio, 14.5)
+                self.assertEqual(report.market.pb_ratio, 3.2)
+                self.assertEqual(report.market.dividend_yield_pct, 4.2)
+                self.assertEqual(report.market.high_52w, 1120.0)
+                self.assertEqual(report.market.low_52w, 780.0)
+                self.assertEqual(report.market.return_1m_pct, 10.0)
+                self.assertEqual(report.market.return_3m_pct, 37.5)
+
+                rendered = format_stock_report(report)
+                self.assertIn("Market & Value", rendered)
+                self.assertIn("Close 1,100.00", rendered)
+                self.assertIn("P/E 14.50", rendered)
+                self.assertIn("Yield 4.20%", rendered)
+
+                matched = analyzer.screen(
+                    max_pe=15.0,
+                    max_pb=4.0,
+                    min_dividend_yield=3.5,
+                    sort_by="dividend_yield_pct",
+                    descending=True,
+                )
+                self.assertEqual([r.stock_symbol for r in matched], ["2330"])
+                table = format_screen_results(matched)
+                self.assertIn("1,100.00", table)
+                self.assertIn("14.50", table)
+
+            buf_cli = io.StringIO()
+            with redirect_stdout(buf_cli):
+                rc = cli.main(
+                    [
+                        "screen",
+                        "--database",
+                        db_url,
+                        "--max-pe",
+                        "15",
+                        "--max-pb",
+                        "4",
+                        "--min-dividend-yield",
+                        "3.5",
+                        "--sort-by",
+                        "pe_ratio",
+                        "--asc",
+                        "--json",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            parsed = json.loads(buf_cli.getvalue())
+            self.assertEqual(len(parsed), 1)
+            self.assertEqual(parsed[0]["stock_symbol"], "2330")
+            self.assertEqual(parsed[0]["pe_ratio"], 14.5)
+
+    def test_market_valuation_works_with_weekly_price_only(self):
+        from stockcat.feed.valuation_feed import ValuationFeed
+        from stockcat.feed.weekly_price_feed import WeeklyPriceFeed
+
+        with Database("sqlite:///:memory:") as db:
+            db.store(
+                WeeklyPriceFeed(
+                    (
+                        {
+                            "week_date": datetime.date(2026, 8, 17),
+                            "trade_date": datetime.date(2026, 8, 21),
+                            "stock_symbol": "2330",
+                            "open_price": 790.0,
+                            "high_price": 820.0,
+                            "low_price": 780.0,
+                            "close_price": 800.0,
+                            "volume": 100000,
+                            "turnover": 80000000.0,
+                            "spread": 10.0,
+                        },
+                        {
+                            "week_date": datetime.date(2026, 10, 12),
+                            "trade_date": datetime.date(2026, 10, 16),
+                            "stock_symbol": "2330",
+                            "open_price": 980.0,
+                            "high_price": 1020.0,
+                            "low_price": 975.0,
+                            "close_price": 1000.0,
+                            "volume": 120000,
+                            "turnover": 120000000.0,
+                            "spread": 20.0,
+                        },
+                        {
+                            "week_date": datetime.date(2026, 11, 16),
+                            "trade_date": datetime.date(2026, 11, 20),
+                            "stock_symbol": "2330",
+                            "open_price": 1050.0,
+                            "high_price": 1120.0,
+                            "low_price": 1040.0,
+                            "close_price": 1100.0,
+                            "volume": 150000,
+                            "turnover": 165000000.0,
+                            "spread": 50.0,
+                        },
+                    )
+                )
+            )
+            db.store(
+                ValuationFeed(
+                    (
+                        {
+                            "week_date": datetime.date(2026, 11, 16),
+                            "trade_date": datetime.date(2026, 11, 20),
+                            "stock_symbol": "2330",
+                            "pe_ratio": 16.0,
+                            "pb_ratio": 3.5,
+                            "dividend_yield": 3.8,
+                        },
+                    )
+                )
+            )
+            analyzer = FundamentalAnalyzer(database=db)
+            mkt = analyzer.analyze_market_valuation("2330")
+            self.assertEqual(mkt.latest_trade_date, datetime.date(2026, 11, 20))
+            self.assertEqual(mkt.close_price, 1100.0)
+            self.assertEqual(mkt.high_52w, 1120.0)
+            self.assertEqual(mkt.low_52w, 780.0)
+            self.assertEqual(mkt.return_1m_pct, 10.0)
+            self.assertEqual(mkt.return_3m_pct, 37.5)
+            self.assertEqual(mkt.pe_ratio, 16.0)
+            self.assertEqual(mkt.dividend_yield_pct, 3.8)
+
 
 if __name__ == "__main__":
     unittest.main()

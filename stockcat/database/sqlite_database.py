@@ -19,7 +19,14 @@ _EAV_TABLES: dict[str, str] = {
     "DividendPolicyFeed": "dividend_policy",
 }
 
-ALL_TABLES = ("stock_symbol",) + tuple(_EAV_TABLES.values())
+_DATE_COLUMN_BY_TABLE: dict[str, str] = {
+    **{table: "stmt_date" for table in _EAV_TABLES.values()},
+    "daily_price": "trade_date",
+    "weekly_price": "trade_date",
+    "valuation": "trade_date",
+}
+
+ALL_TABLES = ("stock_symbol",) + tuple(_EAV_TABLES.values()) + ("daily_price", "weekly_price", "valuation")
 
 _FALLBACK_SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -38,6 +45,52 @@ CREATE TABLE IF NOT EXISTS stock_symbol (
 );
 CREATE INDEX IF NOT EXISTS idx_stock_symbol_release_cfi
   ON stock_symbol (release_date, cfi_code, stock_symbol);
+
+CREATE TABLE IF NOT EXISTS daily_price (
+  creation_dt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  trade_date TEXT NOT NULL,
+  stock_symbol TEXT NOT NULL,
+  open_price REAL,
+  high_price REAL,
+  low_price REAL,
+  close_price REAL,
+  volume REAL,
+  turnover REAL,
+  spread REAL,
+  CONSTRAINT daily_price_unique_key UNIQUE (trade_date, stock_symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_price_symbol_date
+  ON daily_price (stock_symbol, trade_date);
+
+CREATE TABLE IF NOT EXISTS weekly_price (
+  creation_dt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  week_date TEXT NOT NULL,
+  trade_date TEXT NOT NULL,
+  stock_symbol TEXT NOT NULL,
+  open_price REAL,
+  high_price REAL,
+  low_price REAL,
+  close_price REAL,
+  volume REAL,
+  turnover REAL,
+  spread REAL,
+  CONSTRAINT weekly_price_unique_key UNIQUE (week_date, stock_symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_weekly_price_symbol_date
+  ON weekly_price (stock_symbol, week_date);
+
+CREATE TABLE IF NOT EXISTS valuation (
+  creation_dt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  week_date TEXT NOT NULL,
+  trade_date TEXT NOT NULL,
+  stock_symbol TEXT NOT NULL,
+  pe_ratio REAL,
+  pb_ratio REAL,
+  dividend_yield REAL,
+  CONSTRAINT valuation_unique_key UNIQUE (week_date, stock_symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_valuation_symbol_date
+  ON valuation (stock_symbol, week_date);
 """ + "\n".join(
     f"""
 CREATE TABLE IF NOT EXISTS {table} (
@@ -83,6 +136,21 @@ def _deserialize_date(value: str | None) -> datetime.date | None:
     if not value:
         return None
     return datetime.date.fromisoformat(value[:10])
+
+
+def _resolve_week_date(entry: dict[str, Any]) -> str | None:
+    if entry.get("week_date") is not None:
+        return _serialize_date(entry["week_date"])
+    trade = entry.get("trade_date")
+    if isinstance(trade, datetime.datetime):
+        d = trade.date()
+    elif isinstance(trade, datetime.date):
+        d = trade
+    elif isinstance(trade, str) and trade:
+        d = datetime.date.fromisoformat(trade[:10])
+    else:
+        return None
+    return (d - datetime.timedelta(days=d.weekday())).isoformat()
 
 
 def _load_schema_sql() -> str:
@@ -190,6 +258,94 @@ class SqliteDatabase:
                 }
                 for e in entries
             ]
+        elif feed_name == "DailyPriceFeed":
+            sql = (
+                "INSERT INTO daily_price ("
+                "trade_date, stock_symbol, open_price, high_price, low_price, "
+                "close_price, volume, turnover, spread"
+                ") VALUES ("
+                ":trade_date, :stock_symbol, :open_price, :high_price, :low_price, "
+                ":close_price, :volume, :turnover, :spread"
+                ") ON CONFLICT(trade_date, stock_symbol) DO UPDATE SET "
+                "open_price = excluded.open_price, "
+                "high_price = excluded.high_price, "
+                "low_price = excluded.low_price, "
+                "close_price = excluded.close_price, "
+                "volume = excluded.volume, "
+                "turnover = excluded.turnover, "
+                "spread = excluded.spread"
+            )
+            params = [
+                {
+                    "trade_date": _serialize_date(e["trade_date"]),
+                    "stock_symbol": e["stock_symbol"],
+                    "open_price": e.get("open_price"),
+                    "high_price": e.get("high_price"),
+                    "low_price": e.get("low_price"),
+                    "close_price": e.get("close_price"),
+                    "volume": e.get("volume"),
+                    "turnover": e.get("turnover"),
+                    "spread": e.get("spread"),
+                }
+                for e in entries
+            ]
+        elif feed_name == "WeeklyPriceFeed":
+            sql = (
+                "INSERT INTO weekly_price ("
+                "week_date, trade_date, stock_symbol, open_price, high_price, low_price, "
+                "close_price, volume, turnover, spread"
+                ") VALUES ("
+                ":week_date, :trade_date, :stock_symbol, :open_price, :high_price, :low_price, "
+                ":close_price, :volume, :turnover, :spread"
+                ") ON CONFLICT(week_date, stock_symbol) DO UPDATE SET "
+                "trade_date = excluded.trade_date, "
+                "open_price = excluded.open_price, "
+                "high_price = excluded.high_price, "
+                "low_price = excluded.low_price, "
+                "close_price = excluded.close_price, "
+                "volume = excluded.volume, "
+                "turnover = excluded.turnover, "
+                "spread = excluded.spread"
+            )
+            params = [
+                {
+                    "week_date": _resolve_week_date(e),
+                    "trade_date": _serialize_date(e["trade_date"]),
+                    "stock_symbol": e["stock_symbol"],
+                    "open_price": e.get("open_price"),
+                    "high_price": e.get("high_price"),
+                    "low_price": e.get("low_price"),
+                    "close_price": e.get("close_price"),
+                    "volume": e.get("volume"),
+                    "turnover": e.get("turnover"),
+                    "spread": e.get("spread"),
+                }
+                for e in entries
+            ]
+        elif feed_name == "ValuationFeed":
+            sql = (
+                "INSERT INTO valuation ("
+                "week_date, trade_date, stock_symbol, pe_ratio, pb_ratio, dividend_yield"
+                ") VALUES ("
+                ":week_date, :trade_date, :stock_symbol, :pe_ratio, :pb_ratio, :dividend_yield"
+                ") ON CONFLICT(week_date, stock_symbol) DO UPDATE SET "
+                "trade_date = excluded.trade_date, "
+                "pe_ratio = excluded.pe_ratio, "
+                "pb_ratio = excluded.pb_ratio, "
+                "dividend_yield = excluded.dividend_yield "
+                "WHERE excluded.trade_date >= valuation.trade_date"
+            )
+            params = [
+                {
+                    "week_date": _resolve_week_date(e),
+                    "trade_date": _serialize_date(e["trade_date"]),
+                    "stock_symbol": e["stock_symbol"],
+                    "pe_ratio": e.get("pe_ratio"),
+                    "pb_ratio": e.get("pb_ratio"),
+                    "dividend_yield": e.get("dividend_yield"),
+                }
+                for e in entries
+            ]
         elif feed_name in _EAV_TABLES:
             table = _EAV_TABLES[feed_name]
             sql = (
@@ -288,19 +444,21 @@ class SqliteDatabase:
         return [(row[0], _deserialize_date(row[1]), row[2]) for row in rows]
 
     def get_latest_stmt_date(self, table: str, stock_symbol: str) -> datetime.date | None:
-        """Return the latest stored stmt_date for a given EAV table and symbol."""
-        if table not in _EAV_TABLES.values():
-            raise ValueError(f"Unknown EAV table: {table!r}")
-        sql = f"SELECT MAX(stmt_date) FROM {table} WHERE stock_symbol = ?"
+        """Return the latest stored stmt_date/trade_date for a given table and symbol."""
+        date_col = _DATE_COLUMN_BY_TABLE.get(table)
+        if date_col is None:
+            raise ValueError(f"Unknown time-series table: {table!r}")
+        sql = f"SELECT MAX({date_col}) FROM {table} WHERE stock_symbol = ?"
         with self._connect() as conn:
             row = conn.execute(sql, (stock_symbol,)).fetchone()
         return _deserialize_date(row[0]) if row and row[0] else None
 
     def get_latest_stmt_dates(self, table: str) -> dict[str, datetime.date]:
-        """Return a mapping of stock_symbol -> latest stmt_date for an EAV table."""
-        if table not in _EAV_TABLES.values():
-            raise ValueError(f"Unknown EAV table: {table!r}")
-        sql = f"SELECT stock_symbol, MAX(stmt_date) FROM {table} GROUP BY stock_symbol"
+        """Return a mapping of stock_symbol -> latest stmt_date/trade_date for a table."""
+        date_col = _DATE_COLUMN_BY_TABLE.get(table)
+        if date_col is None:
+            raise ValueError(f"Unknown time-series table: {table!r}")
+        sql = f"SELECT stock_symbol, MAX({date_col}) FROM {table} GROUP BY stock_symbol"
         with self._connect() as conn:
             rows = conn.execute(sql).fetchall()
         result: dict[str, datetime.date] = {}
@@ -309,6 +467,102 @@ class SqliteDatabase:
             if parsed is not None:
                 result[symbol] = parsed
         return result
+
+    def query_daily_price(
+        self,
+        stock_symbol: str,
+        *,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Query daily OHLCV rows ordered newest-first for a stock symbol."""
+        sql = (
+            "SELECT trade_date, stock_symbol, open_price, high_price, low_price, "
+            "close_price, volume, turnover, spread "
+            "FROM daily_price WHERE stock_symbol = ? ORDER BY trade_date DESC"
+        )
+        args: list[Any] = [stock_symbol]
+        if limit is not None:
+            sql += " LIMIT ?"
+            args.append(limit)
+        with self._connect() as conn:
+            rows = conn.execute(sql, args).fetchall()
+        return [
+            {
+                "trade_date": _deserialize_date(r[0]),
+                "stock_symbol": r[1],
+                "open_price": r[2],
+                "high_price": r[3],
+                "low_price": r[4],
+                "close_price": r[5],
+                "volume": r[6],
+                "turnover": r[7],
+                "spread": r[8],
+            }
+            for r in rows
+        ]
+
+    def query_weekly_price(
+        self,
+        stock_symbol: str,
+        *,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Query weekly OHLCV rows ordered newest-first for a stock symbol."""
+        sql = (
+            "SELECT week_date, trade_date, stock_symbol, open_price, high_price, low_price, "
+            "close_price, volume, turnover, spread "
+            "FROM weekly_price WHERE stock_symbol = ? ORDER BY week_date DESC, trade_date DESC"
+        )
+        args: list[Any] = [stock_symbol]
+        if limit is not None:
+            sql += " LIMIT ?"
+            args.append(limit)
+        with self._connect() as conn:
+            rows = conn.execute(sql, args).fetchall()
+        return [
+            {
+                "week_date": _deserialize_date(r[0]),
+                "trade_date": _deserialize_date(r[1]),
+                "stock_symbol": r[2],
+                "open_price": r[3],
+                "high_price": r[4],
+                "low_price": r[5],
+                "close_price": r[6],
+                "volume": r[7],
+                "turnover": r[8],
+                "spread": r[9],
+            }
+            for r in rows
+        ]
+
+    def query_valuation(
+        self,
+        stock_symbol: str,
+        *,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Query weekly P/E, P/B, and dividend yield rows ordered newest-first."""
+        sql = (
+            "SELECT week_date, trade_date, stock_symbol, pe_ratio, pb_ratio, dividend_yield "
+            "FROM valuation WHERE stock_symbol = ? ORDER BY week_date DESC, trade_date DESC"
+        )
+        args: list[Any] = [stock_symbol]
+        if limit is not None:
+            sql += " LIMIT ?"
+            args.append(limit)
+        with self._connect() as conn:
+            rows = conn.execute(sql, args).fetchall()
+        return [
+            {
+                "week_date": _deserialize_date(r[0]),
+                "trade_date": _deserialize_date(r[1]),
+                "stock_symbol": r[2],
+                "pe_ratio": r[3],
+                "pb_ratio": r[4],
+                "dividend_yield": r[5],
+            }
+            for r in rows
+        ]
 
     def query_eav(
         self,

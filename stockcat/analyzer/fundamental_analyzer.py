@@ -104,6 +104,10 @@ REVENUE_ALIASES: tuple[str, ...] = ("當月營收", "本月")
 
 SCREEN_SORT_FIELDS = (
     "stock_symbol",
+    "close_price",
+    "pe_ratio",
+    "pb_ratio",
+    "dividend_yield_pct",
     "revenue_yoy_pct",
     "revenue_mom_pct",
     "revenue_ytd_yoy_pct",
@@ -214,12 +218,27 @@ class DividendSummary:
 
 
 @dataclass
+class PriceValuationSummary:
+    latest_trade_date: datetime.date | None = None
+    close_price: float | None = None
+    spread: float | None = None
+    pe_ratio: float | None = None
+    pb_ratio: float | None = None
+    dividend_yield_pct: float | None = None
+    return_1m_pct: float | None = None
+    return_3m_pct: float | None = None
+    high_52w: float | None = None
+    low_52w: float | None = None
+
+
+@dataclass
 class StockReport:
     stock_symbol: str
     stock_name: str | None = None
     market_category: str | None = None
     industry_category: str | None = None
     listing_date: datetime.date | None = None
+    market: PriceValuationSummary = field(default_factory=PriceValuationSummary)
     revenue: RevenueSummary = field(default_factory=RevenueSummary)
     financials: FinancialSummary = field(default_factory=FinancialSummary)
     cash_flow: CashFlowSummary = field(default_factory=CashFlowSummary)
@@ -235,6 +254,10 @@ class ScreenResult:
     stock_name: str | None = None
     market_category: str | None = None
     industry_category: str | None = None
+    close_price: float | None = None
+    pe_ratio: float | None = None
+    pb_ratio: float | None = None
+    dividend_yield_pct: float | None = None
     revenue_yoy_pct: float | None = None
     revenue_mom_pct: float | None = None
     revenue_ytd_yoy_pct: float | None = None
@@ -537,6 +560,106 @@ class FundamentalAnalyzer:
             annual_history=[by_year[y] for y in sorted_years[-years:][::-1]],
         )
 
+    def analyze_market_valuation(self, stock_symbol: str) -> PriceValuationSummary:
+        weekly_rows = self.database.query_weekly_price(stock_symbol, limit=60)
+        daily_rows = self.database.query_daily_price(stock_symbol, limit=260)
+        val_rows = self.database.query_valuation(stock_symbol, limit=1)
+
+        # Ignore suspended / zero-trade rows (FinMind emits close=0 on halted days)
+        valid_weekly = [
+            r
+            for r in weekly_rows
+            if r.get("trade_date") is not None
+            and r.get("close_price") is not None
+            and float(r["close_price"]) > 0
+        ]
+        valid_daily = [
+            r
+            for r in daily_rows
+            if r.get("trade_date") is not None
+            and r.get("close_price") is not None
+            and float(r["close_price"]) > 0
+        ]
+
+        if valid_weekly and valid_daily:
+            valid_prices = (
+                valid_weekly
+                if valid_weekly[0]["trade_date"] > valid_daily[0]["trade_date"]
+                else valid_daily
+            )
+        else:
+            valid_prices = valid_weekly or valid_daily
+
+        latest_trade_date: datetime.date | None = None
+        close_price: float | None = None
+        spread: float | None = None
+        return_1m_pct: float | None = None
+        return_3m_pct: float | None = None
+        high_52w: float | None = None
+        low_52w: float | None = None
+
+        if valid_prices:
+            latest = valid_prices[0]
+            latest_trade_date = latest["trade_date"]
+            close_price = float(latest["close_price"])
+            spread = float(latest["spread"]) if latest.get("spread") is not None else None
+
+            cutoff_52w = latest_trade_date - datetime.timedelta(days=365)
+            window_52w = [r for r in valid_prices if r["trade_date"] >= cutoff_52w]
+            if window_52w:
+                highs = [
+                    float(r["high_price"])
+                    if r.get("high_price") is not None and float(r["high_price"]) > 0
+                    else float(r["close_price"])
+                    for r in window_52w
+                ]
+                lows = [
+                    float(r["low_price"])
+                    if r.get("low_price") is not None and float(r["low_price"]) > 0
+                    else float(r["close_price"])
+                    for r in window_52w
+                ]
+                high_52w = max(highs)
+                low_52w = min(lows)
+
+            cutoff_1m = latest_trade_date - datetime.timedelta(days=30)
+            prior_1m = next((r for r in valid_prices if r["trade_date"] <= cutoff_1m), None)
+            if prior_1m is not None:
+                return_1m_pct = _pct_change(close_price, float(prior_1m["close_price"]))
+
+            cutoff_3m = latest_trade_date - datetime.timedelta(days=90)
+            prior_3m = next((r for r in valid_prices if r["trade_date"] <= cutoff_3m), None)
+            if prior_3m is not None:
+                return_3m_pct = _pct_change(close_price, float(prior_3m["close_price"]))
+
+        pe_ratio: float | None = None
+        pb_ratio: float | None = None
+        dividend_yield_pct: float | None = None
+        if val_rows:
+            latest_val = val_rows[0]
+            if latest_trade_date is None and latest_val.get("trade_date") is not None:
+                latest_trade_date = latest_val["trade_date"]
+            pe_ratio = float(latest_val["pe_ratio"]) if latest_val.get("pe_ratio") is not None else None
+            pb_ratio = float(latest_val["pb_ratio"]) if latest_val.get("pb_ratio") is not None else None
+            dividend_yield_pct = (
+                float(latest_val["dividend_yield"])
+                if latest_val.get("dividend_yield") is not None
+                else None
+            )
+
+        return PriceValuationSummary(
+            latest_trade_date=latest_trade_date,
+            close_price=close_price,
+            spread=spread,
+            pe_ratio=pe_ratio,
+            pb_ratio=pb_ratio,
+            dividend_yield_pct=dividend_yield_pct,
+            return_1m_pct=return_1m_pct,
+            return_3m_pct=return_3m_pct,
+            high_52w=high_52w,
+            low_52w=low_52w,
+        )
+
     def build_report(
         self,
         stock_symbol: str,
@@ -552,6 +675,7 @@ class FundamentalAnalyzer:
             market_category=profile.get("market_category"),
             industry_category=profile.get("industry_category"),
             listing_date=profile.get("listing_date"),
+            market=self.analyze_market_valuation(stock_symbol),
             revenue=self.analyze_revenue(stock_symbol, months=months),
             financials=self.analyze_financials(stock_symbol, quarters=quarters),
             cash_flow=self.analyze_cash_flow(stock_symbol, quarters=quarters),
@@ -562,6 +686,9 @@ class FundamentalAnalyzer:
         self,
         symbols: list[str] | None = None,
         *,
+        max_pe: float | None = None,
+        max_pb: float | None = None,
+        min_dividend_yield: float | None = None,
         min_revenue_yoy: float | None = None,
         min_gross_margin: float | None = None,
         min_operating_margin: float | None = None,
@@ -588,6 +715,10 @@ class FundamentalAnalyzer:
                 stock_name=report.stock_name,
                 market_category=report.market_category,
                 industry_category=report.industry_category,
+                close_price=report.market.close_price,
+                pe_ratio=report.market.pe_ratio,
+                pb_ratio=report.market.pb_ratio,
+                dividend_yield_pct=report.market.dividend_yield_pct,
                 revenue_yoy_pct=report.revenue.yoy_pct,
                 revenue_mom_pct=report.revenue.mom_pct,
                 revenue_ytd_yoy_pct=report.revenue.ytd_yoy_pct,
@@ -604,6 +735,14 @@ class FundamentalAnalyzer:
                 dividend_streak_years=report.dividends.consecutive_cash_years,
             )
 
+            if max_pe is not None and (item.pe_ratio is None or item.pe_ratio <= 0 or item.pe_ratio > max_pe):
+                continue
+            if max_pb is not None and (item.pb_ratio is None or item.pb_ratio <= 0 or item.pb_ratio > max_pb):
+                continue
+            if min_dividend_yield is not None and (
+                item.dividend_yield_pct is None or item.dividend_yield_pct < min_dividend_yield
+            ):
+                continue
             if min_revenue_yoy is not None and (item.revenue_yoy_pct is None or item.revenue_yoy_pct < min_revenue_yoy):
                 continue
             if min_gross_margin is not None and (item.gross_margin_pct is None or item.gross_margin_pct < min_gross_margin):
@@ -658,6 +797,15 @@ def format_stock_report(report: StockReport) -> str:
 
     lines = [header, "=" * max(len(header), 40)]
 
+    mkt = report.market
+    lines.append(
+        f"Market & Value  ({mkt.latest_trade_date or '-'}): "
+        f"Close {_fmt_num(mkt.close_price)} | "
+        f"P/E {_fmt_num(mkt.pe_ratio)} | P/B {_fmt_num(mkt.pb_ratio)} | "
+        f"Yield {_fmt_num(mkt.dividend_yield_pct, '%')} | "
+        f"52w {_fmt_num(mkt.low_52w)}-{_fmt_num(mkt.high_52w)}"
+    )
+
     rev = report.revenue
     lines.append(
         f"Monthly Revenue ({rev.latest_date or '-'}): "
@@ -706,17 +854,18 @@ def format_screen_results(results: list[ScreenResult]) -> str:
         return "No stocks matched the screening criteria."
 
     headers = (
-        f"{'Symbol':<8} {'Name':<10} {'RevYoY%':>8} {'GM%':>7} {'OPM%':>7} "
-        f"{'ROE%':>7} {'Debt%':>7} {'TTM_EPS':>8} {'CashDiv':>8}"
+        f"{'Symbol':<8} {'Name':<10} {'Close':>8} {'P/E':>7} {'P/B':>6} {'Yield%':>7} "
+        f"{'RevYoY%':>8} {'GM%':>7} {'ROE%':>7} {'Debt%':>7} {'CashDiv':>8}"
     )
     lines = [headers, "-" * len(headers)]
     for r in results:
         name = (r.stock_name or "-")[:10]
         lines.append(
             f"{r.stock_symbol:<8} {name:<10} "
+            f"{_fmt_num(r.close_price):>8} {_fmt_num(r.pe_ratio):>7} "
+            f"{_fmt_num(r.pb_ratio):>6} {_fmt_num(r.dividend_yield_pct):>7} "
             f"{_fmt_num(r.revenue_yoy_pct):>8} {_fmt_num(r.gross_margin_pct):>7} "
-            f"{_fmt_num(r.operating_margin_pct):>7} {_fmt_num(r.roe_pct):>7} "
-            f"{_fmt_num(r.debt_ratio_pct):>7} {_fmt_num(r.ttm_eps):>8} "
+            f"{_fmt_num(r.roe_pct):>7} {_fmt_num(r.debt_ratio_pct):>7} "
             f"{_fmt_num(r.latest_cash_dividend):>8}"
         )
     return "\n".join(lines)

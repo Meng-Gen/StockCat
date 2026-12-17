@@ -159,4 +159,81 @@ WITH (
   OIDS=FALSE
 );
 ALTER TABLE dividend_policy
-  OWNER TO stockcat;  
+  OWNER TO stockcat;
+
+--------------------------------------------------------------------------------
+-- Table: daily_price
+--------------------------------------------------------------------------------
+
+DROP TABLE IF EXISTS daily_price;
+
+CREATE TABLE daily_price
+(
+  creation_dt timestamp without time zone DEFAULT now(),
+  trade_date date NOT NULL,
+  stock_symbol text NOT NULL,
+  open_price double precision,
+  high_price double precision,
+  low_price double precision,
+  close_price double precision,
+  volume bigint,
+  turnover double precision,
+  spread double precision,
+  CONSTRAINT daily_price_unique_key UNIQUE (trade_date, stock_symbol)
+)
+WITH (
+  OIDS=FALSE
+);
+ALTER TABLE daily_price
+  OWNER TO stockcat;
+
+--------------------------------------------------------------------------------
+-- Table: weekly_price
+--------------------------------------------------------------------------------
+
+DROP TABLE IF EXISTS weekly_price;
+
+CREATE TABLE weekly_price
+(
+  creation_dt timestamp without time zone DEFAULT now(),
+  week_date date NOT NULL,
+  trade_date date NOT NULL,
+  stock_symbol text NOT NULL,
+  open_price double precision,
+  high_price double precision,
+  low_price double precision,
+  close_price double precision,
+  volume bigint,
+  turnover double precision,
+  spread double precision,
+  CONSTRAINT weekly_price_unique_key UNIQUE (week_date, stock_symbol)
+)
+WITH (
+  OIDS=FALSE
+);
+ALTER TABLE weekly_price
+  OWNER TO stockcat;
+
+--------------------------------------------------------------------------------
+-- Table: valuation (weekly — latest reading per ISO week)
+--------------------------------------------------------------------------------
+
+DROP TABLE IF EXISTS valuation;
+
+CREATE TABLE valuation
+(
+  creation_dt timestamp without time zone DEFAULT now(),
+  week_date date NOT NULL,
+  trade_date date NOT NULL,
+  stock_symbol text NOT NULL,
+  pe_ratio double precision,
+  pb_ratio double precision,
+  dividend_yield double precision,
+  CONSTRAINT valuation_unique_key UNIQUE (week_date, stock_symbol)
+)
+WITH (
+  OIDS=FALSE
+);
+ALTER TABLE valuation
+  OWNER TO stockcat;
+

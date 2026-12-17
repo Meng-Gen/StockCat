@@ -132,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="datasets",
         required=True,
         choices=SUPPORTED_DATASETS + ("all",),
-        help="Dataset to sync (repeatable, or 'all' for all 7 datasets).",
+        help="Dataset to sync (repeatable, or 'all' for all 10 datasets).",
     )
     batch_parser.add_argument(
         "--source",
@@ -245,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     # ── report (fundamental summary for one or more symbols) ───────────────
     report_parser = subparsers.add_parser(
         "report",
-        help="Print fundamental analysis report (revenue, margins, ROE, FCF, dividends) from stored data.",
+        help="Print fundamental & valuation report (price, P/E, P/B, yield, revenue, margins, ROE, FCF, dividends).",
     )
     report_parser.add_argument(
         "--symbol",
@@ -287,7 +287,7 @@ def build_parser() -> argparse.ArgumentParser:
     # ── screen (filter and rank stored stocks) ─────────────────────────────
     screen_parser = subparsers.add_parser(
         "screen",
-        help="Screen and rank stored stocks by fundamental metrics.",
+        help="Screen and rank stored stocks by fundamental and valuation metrics.",
     )
     screen_parser.add_argument(
         "--symbol",
@@ -304,6 +304,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--database",
         default=None,
         help="Database URL/path override (defaults to sqlite:///./stockcat/data/stockcat.db).",
+    )
+    screen_parser.add_argument("--max-pe", type=float, default=None, help="Maximum P/E ratio (requires P/E > 0).")
+    screen_parser.add_argument("--max-pb", type=float, default=None, help="Maximum P/B ratio (requires P/B > 0).")
+    screen_parser.add_argument(
+        "--min-dividend-yield", type=float, default=None, help="Minimum dividend yield %%."
     )
     screen_parser.add_argument("--min-revenue-yoy", type=float, default=None, help="Minimum monthly revenue YoY %%.")
     screen_parser.add_argument("--min-gross-margin", type=float, default=None, help="Minimum latest gross margin %%.")
@@ -464,6 +469,9 @@ def main(argv: list[str] | None = None) -> int:
         with FundamentalAnalyzer(database_url=args.database) as analyzer:
             results = analyzer.screen(
                 symbols=explicit_symbols,
+                max_pe=args.max_pe,
+                max_pb=args.max_pb,
+                min_dividend_yield=args.min_dividend_yield,
                 min_revenue_yoy=args.min_revenue_yoy,
                 min_gross_margin=args.min_gross_margin,
                 min_operating_margin=args.min_operating_margin,

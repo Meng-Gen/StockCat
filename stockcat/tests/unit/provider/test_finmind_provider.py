@@ -253,6 +253,171 @@ class FinMindProviderTest(unittest.TestCase):
         with self.assertRaises(ApiResponseError):
             provider_400.query_dataset("TaiwanStockInfo")
 
+    def test_fetch_daily_price_and_valuation(self):
+        from stockcat.feed.daily_price_feed import DailyPriceFeed
+        from stockcat.feed.valuation_feed import ValuationFeed
+
+        provider, _ = self._make_provider(
+            {
+                "TaiwanStockPrice": {
+                    "status": 200,
+                    "msg": "success",
+                    "data": [
+                        {
+                            "date": "2026-11-18",
+                            "stock_id": "2330",
+                            "Trading_Volume": 35000000,
+                            "Trading_money": 36750000000,
+                            "open": 1040.0,
+                            "max": 1055.0,
+                            "min": 1035.0,
+                            "close": 1050.0,
+                            "spread": 15.0,
+                            "Trading_turnover": 42000,
+                        }
+                    ],
+                },
+                "TaiwanStockPER": {
+                    "status": 200,
+                    "msg": "success",
+                    "data": [
+                        {
+                            "date": "2026-11-18",
+                            "stock_id": "2330",
+                            "dividend_yield": 1.81,
+                            "PER": 22.83,
+                            "PBR": 6.45,
+                        }
+                    ],
+                },
+            }
+        )
+        price_feed = provider.fetch_daily_price("2330", "2026-11-01")
+        self.assertIsInstance(price_feed, DailyPriceFeed)
+        self.assertEqual(len(price_feed.get()), 1)
+        p = price_feed.get()[0]
+        self.assertEqual(p["trade_date"], datetime.date(2026, 11, 18))
+        self.assertEqual(p["stock_symbol"], "2330")
+        self.assertEqual(p["open_price"], 1040.0)
+        self.assertEqual(p["high_price"], 1055.0)
+        self.assertEqual(p["low_price"], 1035.0)
+        self.assertEqual(p["close_price"], 1050.0)
+        self.assertEqual(p["volume"], 35000000.0)
+        self.assertEqual(p["turnover"], 36750000000.0)
+        self.assertEqual(p["spread"], 15.0)
+
+        val_feed = provider.fetch_valuation("2330", "2026-11-01")
+        self.assertIsInstance(val_feed, ValuationFeed)
+        self.assertEqual(len(val_feed.get()), 1)
+        v = val_feed.get()[0]
+        self.assertEqual(v["week_date"], datetime.date(2026, 11, 16))
+        self.assertEqual(v["trade_date"], datetime.date(2026, 11, 18))
+        self.assertEqual(v["stock_symbol"], "2330")
+        self.assertEqual(v["pe_ratio"], 22.83)
+        self.assertEqual(v["pb_ratio"], 6.45)
+        self.assertEqual(v["dividend_yield"], 1.81)
+
+    def test_fetch_weekly_price_and_weekly_valuation_aggregation(self):
+        from stockcat.feed.valuation_feed import ValuationFeed
+        from stockcat.feed.weekly_price_feed import WeeklyPriceFeed
+
+        # Week of 2026-11-16 (Mon): Mon 11-16, Wed 11-18, Thu 11-19 (halted close=0), Fri 11-20
+        provider, _ = self._make_provider(
+            {
+                "TaiwanStockPrice": {
+                    "status": 200,
+                    "msg": "success",
+                    "data": [
+                        {
+                            "date": "2026-11-16",
+                            "stock_id": "2330",
+                            "open": 1000.0,
+                            "max": 1030.0,
+                            "min": 995.0,
+                            "close": 1020.0,
+                            "Trading_Volume": 10000,
+                            "Trading_money": 10200000,
+                            "spread": 10.0,
+                        },
+                        {
+                            "date": "2026-11-18",
+                            "stock_id": "2330",
+                            "open": 1025.0,
+                            "max": 1060.0,
+                            "min": 1015.0,
+                            "close": 1050.0,
+                            "Trading_Volume": 20000,
+                            "Trading_money": 21000000,
+                            "spread": 30.0,
+                        },
+                        {
+                            "date": "2026-11-19",
+                            "stock_id": "2330",
+                            "open": 0.0,
+                            "max": 0.0,
+                            "min": 0.0,
+                            "close": 0.0,
+                            "Trading_Volume": 0,
+                            "Trading_money": 0,
+                            "spread": 0.0,
+                        },
+                        {
+                            "date": "2026-11-20",
+                            "stock_id": "2330",
+                            "open": 1045.0,
+                            "max": 1055.0,
+                            "min": 1035.0,
+                            "close": 1040.0,
+                            "Trading_Volume": 15000,
+                            "Trading_money": 15600000,
+                            "spread": -10.0,
+                        },
+                    ],
+                },
+                "TaiwanStockPER": {
+                    "status": 200,
+                    "msg": "success",
+                    "data": [
+                        {
+                            "date": "2026-11-16",
+                            "stock_id": "2330",
+                            "PER": 21.5,
+                            "PBR": 6.1,
+                            "dividend_yield": 1.9,
+                        },
+                        {
+                            "date": "2026-11-20",
+                            "stock_id": "2330",
+                            "PER": 22.1,
+                            "PBR": 6.3,
+                            "dividend_yield": 1.85,
+                        },
+                    ],
+                },
+            }
+        )
+        weekly = provider.fetch_weekly_price("2330", "2026-11-16")
+        self.assertIsInstance(weekly, WeeklyPriceFeed)
+        self.assertEqual(len(weekly.get()), 1)
+        bar = weekly.get()[0]
+        self.assertEqual(bar["week_date"], datetime.date(2026, 11, 16))
+        self.assertEqual(bar["trade_date"], datetime.date(2026, 11, 20))
+        self.assertEqual(bar["open_price"], 1000.0)
+        self.assertEqual(bar["high_price"], 1060.0)
+        self.assertEqual(bar["low_price"], 995.0)
+        self.assertEqual(bar["close_price"], 1040.0)
+        self.assertEqual(bar["volume"], 45000.0)
+        self.assertEqual(bar["turnover"], 46800000.0)
+        self.assertEqual(bar["spread"], 30.0)
+
+        val = provider.fetch_valuation("2330", "2026-11-16")
+        self.assertIsInstance(val, ValuationFeed)
+        self.assertEqual(len(val.get()), 1)
+        v = val.get()[0]
+        self.assertEqual(v["week_date"], datetime.date(2026, 11, 16))
+        self.assertEqual(v["trade_date"], datetime.date(2026, 11, 20))
+        self.assertEqual(v["pe_ratio"], 22.1)
+
 
 if __name__ == "__main__":
     unittest.main()

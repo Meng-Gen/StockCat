@@ -9,11 +9,21 @@ from typing import Any
 from stockcat.feed.balance_sheet_feed import BalanceSheetFeed
 from stockcat.feed.capital_increase_history_feed import CapitalIncreaseHistoryFeed
 from stockcat.feed.cash_flow_feed import CashFlowFeed
+from stockcat.feed.daily_price_feed import DailyPriceFeed
 from stockcat.feed.dividend_policy_feed import DividendPolicyFeed
 from stockcat.feed.income_statement_feed import IncomeStatementFeed
 from stockcat.feed.operating_revenue_feed import OperatingRevenueFeed
 from stockcat.feed.stock_symbol_feed import StockSymbolFeed
-from stockcat.provider.base import ApiResponseError, RateLimitError, parse_iso_date, parse_number
+from stockcat.feed.valuation_feed import ValuationFeed
+from stockcat.feed.weekly_price_feed import WeeklyPriceFeed
+from stockcat.provider.base import (
+    ApiResponseError,
+    RateLimitError,
+    aggregate_daily_to_weekly_prices,
+    aggregate_daily_to_weekly_valuation,
+    parse_iso_date,
+    parse_number,
+)
 from stockcat.provider.http_client import HttpClient
 
 FINMIND_API_URL = "https://api.finmindtrade.com/api/v4/data"
@@ -372,6 +382,91 @@ class FinMindProvider:
                     }
                 )
         return CapitalIncreaseHistoryFeed(tuple(entries))
+
+    def fetch_daily_price(
+        self,
+        stock_symbol: str,
+        start_date: str | datetime.date,
+        end_date: str | datetime.date | None = None,
+        *,
+        use_cache: bool = True,
+    ) -> DailyPriceFeed:
+        """Fetch historical daily OHLCV prices from ``TaiwanStockPrice``."""
+        rows = self.query_dataset(
+            "TaiwanStockPrice",
+            data_id=stock_symbol,
+            start_date=start_date,
+            end_date=end_date,
+            use_cache=use_cache,
+        )
+        entries: list[dict[str, Any]] = []
+        for row in rows:
+            trade_date = parse_iso_date(row.get("date"))
+            if trade_date is None:
+                continue
+            entries.append(
+                {
+                    "trade_date": trade_date,
+                    "stock_symbol": str(row.get("stock_id", stock_symbol)).strip(),
+                    "open_price": parse_number(row.get("open")),
+                    "high_price": parse_number(row.get("max")),
+                    "low_price": parse_number(row.get("min")),
+                    "close_price": parse_number(row.get("close")),
+                    "volume": parse_number(row.get("Trading_Volume")),
+                    "turnover": parse_number(row.get("Trading_money")),
+                    "spread": parse_number(row.get("spread")),
+                }
+            )
+        return DailyPriceFeed(tuple(entries))
+
+    def fetch_weekly_price(
+        self,
+        stock_symbol: str,
+        start_date: str | datetime.date,
+        end_date: str | datetime.date | None = None,
+        *,
+        use_cache: bool = True,
+    ) -> WeeklyPriceFeed:
+        """Fetch historical daily prices from ``TaiwanStockPrice`` and aggregate to ISO-week OHLCV bars."""
+        daily_feed = self.fetch_daily_price(
+            stock_symbol,
+            start_date,
+            end_date,
+            use_cache=use_cache,
+        )
+        return WeeklyPriceFeed(tuple(aggregate_daily_to_weekly_prices(daily_feed.get())))
+
+    def fetch_valuation(
+        self,
+        stock_symbol: str,
+        start_date: str | datetime.date,
+        end_date: str | datetime.date | None = None,
+        *,
+        use_cache: bool = True,
+    ) -> ValuationFeed:
+        """Fetch P/E, P/B, and dividend yield from ``TaiwanStockPER`` collapsed to weekly snapshots."""
+        rows = self.query_dataset(
+            "TaiwanStockPER",
+            data_id=stock_symbol,
+            start_date=start_date,
+            end_date=end_date,
+            use_cache=use_cache,
+        )
+        entries: list[dict[str, Any]] = []
+        for row in rows:
+            trade_date = parse_iso_date(row.get("date"))
+            if trade_date is None:
+                continue
+            entries.append(
+                {
+                    "trade_date": trade_date,
+                    "stock_symbol": str(row.get("stock_id", stock_symbol)).strip(),
+                    "pe_ratio": parse_number(row.get("PER")),
+                    "pb_ratio": parse_number(row.get("PBR")),
+                    "dividend_yield": parse_number(row.get("dividend_yield")),
+                }
+            )
+        return ValuationFeed(tuple(aggregate_daily_to_weekly_valuation(entries)))
 
     def _build_statement_entries(
         self,

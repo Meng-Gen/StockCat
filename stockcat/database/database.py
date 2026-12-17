@@ -66,3 +66,12 @@ class Database():
 
     def get_stored_symbols(self):
         return self.impl.get_stored_symbols()
+
+    def query_daily_price(self, stock_symbol, *, limit=None):
+        return self.impl.query_daily_price(stock_symbol, limit=limit)
+
+    def query_weekly_price(self, stock_symbol, *, limit=None):
+        return self.impl.query_weekly_price(stock_symbol, limit=limit)
+
+    def query_valuation(self, stock_symbol, *, limit=None):
+        return self.impl.query_valuation(stock_symbol, limit=limit)
