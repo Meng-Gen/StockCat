@@ -13,7 +13,7 @@ class ContentScreener():
         self.__screen_big5(content, reducded_param)
 
     def __screen_unicode(self, content, param):
-        decoded = content.decode('utf-8', 'ignore')
+        decoded = content.decode('utf-8', 'ignore') if isinstance(content, bytes) else content
         if u'查詢過於頻繁，請於稍後再查詢' in decoded:
             raise OverQueryAssembleError(param)
         if u'未公告合併營業收入(採自願公告制)' in decoded:
@@ -24,7 +24,7 @@ class ContentScreener():
             raise NoRecordAssembleError(param)
 
     def __screen_big5(self, content, param):
-        decoded = content.decode('big5-hkscs', 'ignore')
+        decoded = content.decode('big5-hkscs', 'ignore') if isinstance(content, bytes) else content
         if u'查詢XML申報檔過程發生錯誤，請洽系統人員' in decoded:
             raise NoRecordAssembleError(param)
         if 'stock_symbol' in param:

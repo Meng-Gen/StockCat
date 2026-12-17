@@ -35,7 +35,7 @@ class XbrlBalanceSheetAssembler():
         # traverse and sanity check        
         statement_th_texts = tr_tags[1].xpath('./th/text()')
         assert len(statement_th_texts) == 1, 'invalid statement_th_texts'
-        assert unicode(statement_th_texts[0]) == u'資產負債表', 'invalid statement_th_texts[0]'
+        assert str(statement_th_texts[0]) == u'資產負債表', 'invalid statement_th_texts[0]'
 
         column_name_list = []
         

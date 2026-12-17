@@ -82,9 +82,6 @@ class CancerParser():
         div_tags = relative_html_object.xpath('./div')
         assert len(div_tags) > 0, 'invalid div_tags'
 
-        print div_tags[-1].text
-        print type(div_tags[-1].text)
-
         groups = self.string_utils.match(u'^出表日期：(.*)$', div_tags[-1].text.strip())
         assert len(groups) > 0, 'could not match ^出表日期：(.*)$'
         

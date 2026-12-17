@@ -8,7 +8,7 @@ import os.path
 class JsonUtils():
     def load(self, path):
         content = None
-        with open(path, 'rt') as f:
+        with open(path, 'rt', encoding='utf-8') as f:
             content = json.load(f)
         return content
 
@@ -16,7 +16,7 @@ class JsonUtils():
         # if directory is not existed, need to create by ourselves
         self.__make_directory(dest_path)
 
-        with open(dest_path, 'wt') as f:    
+        with open(dest_path, 'wt', encoding='utf-8') as f:    
             json.dump(source_json, f)
         
     def filter_key_list(self, json, key_list):
@@ -35,11 +35,6 @@ class JsonUtils():
                     'value' : json[key],
                     'type' : 'str',
                 }
-            elif value_type is unicode:
-                output[key] = {
-                    'value' : json[key].encode('ascii', 'ignore'),
-                    'type' : 'str',
-                }
             elif value_type is datetime.date:
                 output[key] = {
                     'value' : str(json[key]),
@@ -51,7 +46,7 @@ class JsonUtils():
                     'type' : 'list',
                 }
             else:
-                raise ValueError, value_type
+                raise ValueError(value_type)
         return output
 
     def remove_type(self, json):
@@ -65,7 +60,7 @@ class JsonUtils():
             elif value_type == 'list':
                 output[key] = [self.remove_type(entry) for entry in value]
             else:
-                raise ValueError, value_type
+                raise ValueError(value_type)
         return output
 
     def __get_date_from_string(self, date_string):

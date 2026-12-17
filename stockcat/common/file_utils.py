@@ -16,7 +16,7 @@ class FileUtils():
 
     def read_file(self, filepath):
         content = None
-        with open(filepath) as file_handle:
+        with open(filepath, 'rb') as file_handle:
             content = file_handle.read()
         return content
 

@@ -85,6 +85,8 @@ class Scanner():
         self.__reset_buffer()
 
     def __is_chinese_alpha(self, c):
+        if c is None:
+            return False
         if c >= u'\u4e00' and c <= u'\u9fff':
             return True
         if c >= u'\u3400' and c <= u'\u4dff':
@@ -94,6 +96,8 @@ class Scanner():
         return False
 
     def __is_decimal_digit(self, c):
+        if c is None:
+            return False
         return c >= u'0' and c <= u'9'
 
     def __advance(self):

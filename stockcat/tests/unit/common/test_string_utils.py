@@ -235,7 +235,7 @@ class StringUtilsTest(unittest.TestCase):
         self.assertFalse(self.string_utils.is_match(pattern, u'同時影響現金及非現金項目之投資活動：'))
 
     def test_match_account(self):
-        pattern = u'^([^\s]*)：$'
+        pattern = r'^([^\s]*)：$'
         actual = self.string_utils.match(pattern, u'營業活動之現金流量：')
         expected = [u'營業活動之現金流量']
         self.assertEqual(actual, expected)

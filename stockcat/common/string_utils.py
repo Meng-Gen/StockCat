@@ -13,6 +13,8 @@ class StringBuilder():
 
     # chain of responsibility: try any possible codec
     def __decode(self, local_string):
+        if isinstance(local_string, str):
+            return local_string
         try:
             return local_string.decode('utf-8')
         except UnicodeDecodeError:
@@ -57,7 +59,7 @@ class NumberBuilder():
         number_string = number_string.replace(',', '')
         # try to parse negative sign from parentheses 
         try:
-            m = re.search('^\((.+)\)$', number_string)
+            m = re.search(r'^\((.+)\)$', number_string)
             return -int(m.group(1))
         except AttributeError:
             return self.__build_step_1(number_string)
@@ -96,7 +98,7 @@ class DateBuilder():
 
     def build(self, local_string):
         try:
-            m = re.search(u'^(\d{4})年(\d+)月(\d+)日$', local_string)
+            m = re.search(r'^(\d{4})年(\d+)月(\d+)日$', local_string)
             year = int(m.group(1))
             month = int(m.group(2))
             day = int(m.group(3))
@@ -106,7 +108,7 @@ class DateBuilder():
 
     def __build_step_1(self, local_string):
         try:
-            m = re.search(u'^(\d{2,3})年(\d+)月(\d+)日$', local_string)
+            m = re.search(r'^(\d{2,3})年(\d+)月(\d+)日$', local_string)
             year = int(m.group(1)) + 1911 # expect roc era
             month = int(m.group(2))
             day = int(m.group(3))
@@ -116,7 +118,7 @@ class DateBuilder():
 
     def __build_step_2(self, local_string):    
         try:
-            m = re.search('^(\d{4})/(\d+)/(\d+)$', local_string)
+            m = re.search(r'^(\d{4})/(\d+)/(\d+)$', local_string)
             year = int(m.group(1))
             month = int(m.group(2))
             day = int(m.group(3))
@@ -126,7 +128,7 @@ class DateBuilder():
 
     def __build_step_3(self, local_string):    
         try:
-            m = re.search('^(\d{2,3})/(\d+)/(\d+)$', local_string)
+            m = re.search(r'^(\d{2,3})/(\d+)/(\d+)$', local_string)
             year = int(m.group(1)) + 1911 # expect roc era
             month = int(m.group(2))
             day = int(m.group(3))
@@ -136,14 +138,14 @@ class DateBuilder():
 
     def __build_step_4(self, local_string):    
         try:
-            m = re.search('^(\d{2,3})$', local_string)
+            m = re.search(r'^(\d{2,3})$', local_string)
             year = int(m.group(1)) + 1911 # expect roc era
             return datetime.date(year, 12, 31)
         except AttributeError:
             return self.__build_step_5(local_string)
 
     def __build_step_5(self, local_string):
-        m = re.search(u'^民國(\d{2,3})年(\d+)月$', local_string)
+        m = re.search(r'^民國(\d{2,3})年(\d+)月$', local_string)
         year = int(m.group(1)) + 1911 # expect roc era
         month = int(m.group(2))
         day = self.date_utils.get_last_day_of_month(year, month)
@@ -156,7 +158,7 @@ class DatePeriodBuilder():
     # chain of responsibility: try any possible pattern
     def build(self, local_string):
         try:
-            m = re.search(u'(\d{4})年度', local_string)
+            m = re.search(r'(\d{4})年度', local_string)
             year = int(m.group(1))
             return (datetime.date(year, 1, 1), datetime.date(year, 12, 31))
         except AttributeError:
@@ -164,7 +166,7 @@ class DatePeriodBuilder():
 
     def __build_step_1(self, local_string):
         try:
-            m = re.search(u'^(\d{4})年第(\d+)季$', local_string)
+            m = re.search(r'^(\d{4})年第(\d+)季$', local_string)
             whole_year = int(m.group(1))
             end_quarter = int(m.group(2))
             end_date = self.__from_year_quarter_to_date(whole_year, end_quarter)
@@ -174,7 +176,7 @@ class DatePeriodBuilder():
 
     def __build_step_2(self, local_string):
         try:
-            m = re.search(u'^(\d{4})年(\d+)月(\d+)日至(\d{4})年(\d+)月(\d+)日$', local_string)
+            m = re.search(r'^(\d{4})年(\d+)月(\d+)日至(\d{4})年(\d+)月(\d+)日$', local_string)
             begin_year = int(m.group(1))
             begin_month = int(m.group(2))
             begin_day = int(m.group(3))
@@ -189,7 +191,7 @@ class DatePeriodBuilder():
 
     def __build_step_3(self, local_string):
         try:
-            m = re.search(u'^(\d{2,3})年第一季$', local_string)
+            m = re.search(r'^(\d{2,3})年第一季$', local_string)
             whole_year = int(m.group(1)) + 1911 # expect roc era
             end_date = self.__from_year_quarter_to_date(whole_year, 1)
             return (datetime.date(whole_year, 1, 1), end_date)
@@ -198,7 +200,7 @@ class DatePeriodBuilder():
 
     def __build_step_4(self, local_string):
         try:
-            m = re.search(u'^(\d{2,3})年上半年度$', local_string)
+            m = re.search(r'^(\d{2,3})年上半年度$', local_string)
             whole_year = int(m.group(1)) + 1911 # expect roc era
             end_date = self.__from_year_quarter_to_date(whole_year, 2)
             return (datetime.date(whole_year, 1, 1), end_date)
@@ -207,7 +209,7 @@ class DatePeriodBuilder():
 
     def __build_step_5(self, local_string):
         try:
-            m = re.search(u'^(\d{2,3})年前三季$', local_string)
+            m = re.search(r'^(\d{2,3})年前三季$', local_string)
             whole_year = int(m.group(1)) + 1911 # expect roc era
             end_date = self.__from_year_quarter_to_date(whole_year, 3)
             return (datetime.date(whole_year, 1, 1), end_date)
@@ -216,7 +218,7 @@ class DatePeriodBuilder():
 
     def __build_step_6(self, local_string):
         try:
-            m = re.search(u'^(\d{2,3})年度$', local_string)
+            m = re.search(r'^(\d{2,3})年度$', local_string)
             whole_year = int(m.group(1)) + 1911 # expect roc era
             end_date = self.__from_year_quarter_to_date(whole_year, 4)
             return (datetime.date(whole_year, 1, 1), end_date)
