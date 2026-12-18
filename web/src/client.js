@@ -106,6 +106,12 @@ const state = {
   sidebarExpanded: false,
   sidebarPinned: false,
   watchlistOnly: false,
+  filterMarket: "all",
+  filterRules: [], // [{ field, op, value }]
+  builderMetric: "roe",
+  builderOp: ">=",
+  sortField: "roe",
+  sortDir: "desc",
   user: null,
   watchlists: new Map(), // symbol -> { id, ...data }
   presets: [], // [{ id, ...data }]
@@ -140,18 +146,24 @@ const els = {
   kpiWatchlist: document.getElementById("kpiWatchlist"),
   watchlistOnlyBtn: document.getElementById("watchlistOnlyBtn"),
   resetFiltersBtn: document.getElementById("resetFiltersBtn"),
-  filterMarket: document.getElementById("filterMarket"),
-  filterMaxPe: document.getElementById("filterMaxPe"),
-  filterMaxPb: document.getElementById("filterMaxPb"),
-  filterMinYield: document.getElementById("filterMinYield"),
-  filterMinRoe: document.getElementById("filterMinRoe"),
-  filterMinRevYoy: document.getElementById("filterMinRevYoy"),
-  filterMaxDebt: document.getElementById("filterMaxDebt"),
-  sortBySelect: document.getElementById("sortBySelect"),
+  smartFilterInput: document.getElementById("smartFilterInput"),
+  marketSeg: document.getElementById("marketSeg"),
+  addFilterWrap: document.getElementById("addFilterWrap"),
+  addFilterBtn: document.getElementById("addFilterBtn"),
+  addFilterPopover: document.getElementById("addFilterPopover"),
+  filterMetricPicker: document.getElementById("filterMetricPicker"),
+  filterOpGroup: document.getElementById("filterOpGroup"),
+  filterRuleValue: document.getElementById("filterRuleValue"),
+  filterRuleUnit: document.getElementById("filterRuleUnit"),
+  applyFilterRuleBtn: document.getElementById("applyFilterRuleBtn"),
+  filterQuickValues: document.getElementById("filterQuickValues"),
+  activeFilterPills: document.getElementById("activeFilterPills"),
   builtInPresets: document.getElementById("builtInPresets"),
   userPresetsList: document.getElementById("userPresetsList"),
+  savePresetToggleBtn: document.getElementById("savePresetToggleBtn"),
   savePresetForm: document.getElementById("savePresetForm"),
   presetNameInput: document.getElementById("presetNameInput"),
+  cancelSavePresetBtn: document.getElementById("cancelSavePresetBtn"),
   resultCountBadge: document.getElementById("resultCountBadge"),
   lastUpdatedLabel: document.getElementById("lastUpdatedLabel"),
   stocksTableBody: document.getElementById("stocksTableBody"),
@@ -459,75 +471,462 @@ async function loadStocks() {
   }
 }
 
-// ── Filtering & Sorting ──────────────────────────────────────────────────────
-function getCurrentFilters() {
-  const numOrNull = (input) => {
-    const raw = input.value.trim();
+// ── Smart Filtering & Sorting ────────────────────────────────────────────────
+const MARKET_TWSE = "\u4e0a\u5e02";
+const MARKET_TPEX = "\u4e0a\u6ac3";
+const PRESET_EXTRAS_STORAGE_KEY = "stockcat.presetRules";
+
+const FILTER_METRICS = {
+  roe: {
+    label: "ROE%",
+    unit: "%",
+    defaultOp: ">=",
+    aliases: ["roe"],
+    step: "0.5",
+    suggestions: () => (state.dupontPeriod === "yearly" ? [10, 15, 20, 30] : [3, 5, 8, 10]),
+  },
+  roa: {
+    label: "ROA%",
+    unit: "%",
+    defaultOp: ">=",
+    aliases: ["roa"],
+    step: "0.5",
+    suggestions: () => (state.dupontPeriod === "yearly" ? [5, 10, 15, 20] : [2, 3, 5, 8]),
+  },
+  ros: {
+    label: "ROS%",
+    unit: "%",
+    defaultOp: ">=",
+    aliases: ["ros", "nm", "margin"],
+    step: "1",
+    suggestions: () => [10, 20, 30, 40],
+  },
+  ato: {
+    label: "ATO%",
+    unit: "%",
+    defaultOp: ">=",
+    aliases: ["ato"],
+    step: "1",
+    suggestions: () => (state.dupontPeriod === "yearly" ? [40, 60, 80, 100] : [10, 20, 35, 50]),
+  },
+  em: {
+    label: "EM",
+    unit: "",
+    defaultOp: "<=",
+    aliases: ["em"],
+    step: "0.1",
+    suggestions: () => [1.5, 2, 2.5, 3],
+  },
+  revenueYoyPct: {
+    label: "Rev YoY%",
+    unit: "%",
+    defaultOp: ">=",
+    aliases: ["rev", "yoy", "revyoy"],
+    step: "1",
+    suggestions: () => [0, 10, 20, 30],
+  },
+  debtRatioPct: {
+    label: "Debt%",
+    unit: "%",
+    defaultOp: "<=",
+    aliases: ["debt"],
+    step: "5",
+    suggestions: () => [30, 50, 60, 70],
+  },
+  peRatio: {
+    label: "P/E",
+    unit: "",
+    defaultOp: "<=",
+    aliases: ["pe"],
+    step: "0.5",
+    suggestions: () => [12, 16, 20, 25],
+  },
+  pbRatio: {
+    label: "P/B",
+    unit: "",
+    defaultOp: "<=",
+    aliases: ["pb"],
+    step: "0.1",
+    suggestions: () => [1.5, 2, 3, 5],
+  },
+  dividendYieldPct: {
+    label: "Yield%",
+    unit: "%",
+    defaultOp: ">=",
+    aliases: ["yield", "div"],
+    step: "0.5",
+    suggestions: () => [3, 3.5, 5, 6],
+  },
+  closePrice: {
+    label: "Close",
+    unit: "",
+    defaultOp: "<=",
+    aliases: ["close", "price"],
+    step: "10",
+    suggestions: () => [50, 100, 300, 500],
+  },
+};
+
+const ALIAS_TO_METRIC = new Map();
+for (const [field, def] of Object.entries(FILTER_METRICS)) {
+  ALIAS_TO_METRIC.set(field.toLowerCase(), field);
+  for (const a of def.aliases) ALIAS_TO_METRIC.set(a.toLowerCase(), field);
+}
+
+const OP_SYMBOLS = { ">=": "≥", "<=": "≤", ">": ">", "<": "<", "=": "=" };
+
+function formatRuleLabel(rule) {
+  const def = FILTER_METRICS[rule.field];
+  const name = def ? def.label : rule.field;
+  const unit = def ? def.unit : "";
+  const op = OP_SYMBOLS[rule.op] || rule.op;
+  return `${name} ${op} ${rule.value}${unit}`;
+}
+
+function parseSmartQuery(rawText) {
+  const normalized = String(rawText || "")
+    .replace(/≥/g, ">=")
+    .replace(/≤/g, "<=")
+    .replace(/\s*(>=|<=|>|<|=)\s*/g, "$1")
+    .trim();
+  if (!normalized) return { rules: [], textTerms: [], market: null };
+
+  const tokens = normalized.split(/\s+/).filter(Boolean);
+  const rules = [];
+  const textTerms = [];
+  let market = null;
+
+  for (const tok of tokens) {
+    const lower = tok.toLowerCase();
+    if (lower === "mkt:twse" || lower === "market:twse" || tok === `mkt:${MARKET_TWSE}`) {
+      market = MARKET_TWSE;
+      continue;
+    }
+    if (lower === "mkt:tpex" || lower === "market:tpex" || tok === `mkt:${MARKET_TPEX}`) {
+      market = MARKET_TPEX;
+      continue;
+    }
+    if (lower === "mkt:all" || lower === "market:all") {
+      market = "all";
+      continue;
+    }
+    const m = tok.match(/^([a-zA-Z_%]+)(>=|<=|>|<|=)(-?\d+(?:\.\d+)?)%?$/);
+    if (m) {
+      const key = m[1].replace(/[%_]/g, "").toLowerCase();
+      const field = ALIAS_TO_METRIC.get(key);
+      const val = Number(m[3]);
+      if (field && Number.isFinite(val)) {
+        rules.push({ field, op: m[2], value: val });
+        continue;
+      }
+    }
+    textTerms.push(lower);
+  }
+  return { rules, textTerms, market };
+}
+
+function saveExtraPresetRules(presetId, rules) {
+  try {
+    const raw = window.localStorage.getItem(PRESET_EXTRAS_STORAGE_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    map[presetId] = rules;
+    window.localStorage.setItem(PRESET_EXTRAS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadExtraPresetRules(presetId) {
+  try {
+    const raw = window.localStorage.getItem(PRESET_EXTRAS_STORAGE_KEY);
     if (!raw) return null;
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : null;
-  };
+    const map = JSON.parse(raw);
+    return Array.isArray(map?.[presetId]) ? map[presetId] : null;
+  } catch {
+    return null;
+  }
+}
+
+function upsertFilterRule(rule) {
+  const idx = state.filterRules.findIndex((r) => r.field === rule.field && r.op === rule.op);
+  if (idx >= 0) {
+    state.filterRules[idx] = { ...rule };
+  } else {
+    state.filterRules.push({ ...rule });
+  }
+}
+
+function setMarketFilter(market) {
+  const normalized = [MARKET_TWSE, MARKET_TPEX].includes(market) ? market : "all";
+  state.filterMarket = normalized;
+  if (els.marketSeg) {
+    els.marketSeg.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.market === normalized);
+    });
+  }
+}
+
+function getAllEffectiveRules() {
+  const parsed = parseSmartQuery(els.smartFilterInput?.value || "");
   return {
-    market: els.filterMarket.value || "all",
-    maxPe: numOrNull(els.filterMaxPe),
-    maxPb: numOrNull(els.filterMaxPb),
-    minYield: numOrNull(els.filterMinYield),
-    minRoe: numOrNull(els.filterMinRoe),
-    minRevYoy: numOrNull(els.filterMinRevYoy),
-    maxDebt: numOrNull(els.filterMaxDebt),
+    pinned: state.filterRules,
+    live: parsed.rules,
+    combined: [...state.filterRules, ...parsed.rules],
+    textTerms: parsed.textTerms,
+    liveMarket: parsed.market,
   };
+}
+
+function getCurrentFilters() {
+  const { combined, liveMarket } = getAllEffectiveRules();
+  const f = {
+    market: liveMarket || state.filterMarket || "all",
+    maxPe: null,
+    maxPb: null,
+    minYield: null,
+    minRoe: null,
+    minRevYoy: null,
+    maxDebt: null,
+    rules: combined.map((r) => ({ ...r })),
+  };
+  for (const r of combined) {
+    if (r.field === "peRatio" && (r.op === "<=" || r.op === "<")) f.maxPe = r.value;
+    if (r.field === "pbRatio" && (r.op === "<=" || r.op === "<")) f.maxPb = r.value;
+    if (r.field === "dividendYieldPct" && (r.op === ">=" || r.op === ">")) f.minYield = r.value;
+    if (r.field === "roe" && (r.op === ">=" || r.op === ">")) f.minRoe = r.value;
+    if (r.field === "revenueYoyPct" && (r.op === ">=" || r.op === ">")) f.minRevYoy = r.value;
+    if (r.field === "debtRatioPct" && (r.op === "<=" || r.op === "<")) f.maxDebt = r.value;
+  }
+  return f;
 }
 
 function setFilters(f) {
-  els.filterMarket.value = f.market ?? "all";
-  els.filterMaxPe.value = f.maxPe ?? "";
-  els.filterMaxPb.value = f.maxPb ?? "";
-  els.filterMinYield.value = f.minYield ?? "";
-  els.filterMinRoe.value = f.minRoe ?? "";
-  els.filterMinRevYoy.value = f.minRevYoy ?? "";
-  els.filterMaxDebt.value = f.maxDebt ?? "";
+  setMarketFilter(f.market ?? "all");
+  state.filterRules = [];
+  if (els.smartFilterInput) els.smartFilterInput.value = "";
+
+  const extraRules = Array.isArray(f.rules) && f.rules.length
+    ? f.rules
+    : (f.id ? loadExtraPresetRules(f.id) : null);
+
+  if (Array.isArray(extraRules) && extraRules.length) {
+    for (const r of extraRules) {
+      if (FILTER_METRICS[r.field] && Number.isFinite(Number(r.value))) {
+        upsertFilterRule({ field: r.field, op: r.op || FILTER_METRICS[r.field].defaultOp, value: Number(r.value) });
+      }
+    }
+  } else {
+    if (f.maxPe !== undefined && f.maxPe !== null) upsertFilterRule({ field: "peRatio", op: "<=", value: Number(f.maxPe) });
+    if (f.maxPb !== undefined && f.maxPb !== null) upsertFilterRule({ field: "pbRatio", op: "<=", value: Number(f.maxPb) });
+    if (f.minYield !== undefined && f.minYield !== null) upsertFilterRule({ field: "dividendYieldPct", op: ">=", value: Number(f.minYield) });
+    if (f.minRoe !== undefined && f.minRoe !== null) upsertFilterRule({ field: "roe", op: ">=", value: Number(f.minRoe) });
+    if (f.minRevYoy !== undefined && f.minRevYoy !== null) upsertFilterRule({ field: "revenueYoyPct", op: ">=", value: Number(f.minRevYoy) });
+    if (f.maxDebt !== undefined && f.maxDebt !== null) upsertFilterRule({ field: "debtRatioPct", op: "<=", value: Number(f.maxDebt) });
+  }
   applyFiltersAndRender();
 }
 
+function getLatestDupont(stock) {
+  const dupontData = stock?.dupont || { quarterly: [], yearly: [] };
+  let series = dupontData[state.dupontPeriod] || [];
+  if (!series.length) {
+    series = dupontData.quarterly?.length ? dupontData.quarterly : (dupontData.yearly || []);
+  }
+  return series.length ? series[series.length - 1] : null;
+}
+
+function getStockMetricValue(stock, field) {
+  if (field === "roe") {
+    const d = getLatestDupont(stock);
+    return d?.roe ?? stock.roePct ?? null;
+  }
+  if (field === "roa") return getLatestDupont(stock)?.roa ?? null;
+  if (field === "ros") {
+    const d = getLatestDupont(stock);
+    return d?.ros ?? stock.netMarginPct ?? null;
+  }
+  if (field === "ato") return getLatestDupont(stock)?.ato ?? null;
+  if (field === "em") return getLatestDupont(stock)?.equity_multiplier ?? null;
+  return stock[field];
+}
+
+function matchesRule(stock, rule) {
+  const val = getStockMetricValue(stock, rule.field);
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return false;
+  const num = Number(val);
+  if ((rule.field === "peRatio" || rule.field === "pbRatio") && (rule.op === "<=" || rule.op === "<") && num <= 0) {
+    return false;
+  }
+  if (rule.op === ">=") return num >= rule.value;
+  if (rule.op === "<=") return num <= rule.value;
+  if (rule.op === ">") return num > rule.value;
+  if (rule.op === "<") return num < rule.value;
+  if (rule.op === "=") return Math.abs(num - rule.value) < 0.005;
+  return true;
+}
+
+function setFilterPopoverOpen(open) {
+  if (!els.addFilterPopover || !els.addFilterBtn) return;
+  const isOpen = Boolean(open);
+  els.addFilterPopover.classList.toggle("hidden", !isOpen);
+  els.addFilterBtn.setAttribute("aria-expanded", String(isOpen));
+  if (isOpen) {
+    renderFilterBuilder();
+    els.filterRuleValue?.focus();
+  }
+}
+
+function renderFilterBuilder() {
+  if (!els.filterMetricPicker || !els.filterQuickValues) return;
+  const def = FILTER_METRICS[state.builderMetric] || FILTER_METRICS.roe;
+
+  els.filterMetricPicker.innerHTML = "";
+  for (const [field, meta] of Object.entries(FILTER_METRICS)) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `metric-pick-btn${field === state.builderMetric ? " active" : ""}`;
+    btn.textContent = meta.label;
+    btn.addEventListener("click", () => {
+      state.builderMetric = field;
+      state.builderOp = meta.defaultOp;
+      if (els.filterRuleValue) els.filterRuleValue.value = "";
+      renderFilterBuilder();
+      els.filterRuleValue?.focus();
+    });
+    els.filterMetricPicker.appendChild(btn);
+  }
+
+  if (els.filterOpGroup) {
+    els.filterOpGroup.querySelectorAll(".op-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.op === state.builderOp);
+    });
+  }
+  if (els.filterRuleUnit) els.filterRuleUnit.textContent = def.unit;
+  if (els.filterRuleValue) els.filterRuleValue.step = def.step || "0.5";
+
+  els.filterQuickValues.innerHTML = "";
+  const lbl = document.createElement("span");
+  lbl.className = "quick-val-label";
+  lbl.textContent = "Quick:";
+  els.filterQuickValues.appendChild(lbl);
+
+  for (const v of def.suggestions()) {
+    const qbtn = document.createElement("button");
+    qbtn.type = "button";
+    qbtn.className = "quick-val-btn";
+    const opSym = OP_SYMBOLS[state.builderOp] || state.builderOp;
+    qbtn.textContent = `${opSym} ${v}${def.unit}`;
+    qbtn.addEventListener("click", () => {
+      upsertFilterRule({ field: state.builderMetric, op: state.builderOp, value: v });
+      setFilterPopoverOpen(false);
+      applyFiltersAndRender();
+    });
+    els.filterQuickValues.appendChild(qbtn);
+  }
+}
+
+function renderFilterPills() {
+  if (!els.activeFilterPills) return;
+  const { pinned, live, liveMarket } = getAllEffectiveRules();
+  els.activeFilterPills.innerHTML = "";
+
+  for (let i = 0; i < pinned.length; i += 1) {
+    const rule = pinned[i];
+    const pill = document.createElement("span");
+    pill.className = "filter-pill";
+
+    const bodyBtn = document.createElement("button");
+    bodyBtn.type = "button";
+    bodyBtn.className = "filter-pill-body";
+    bodyBtn.textContent = formatRuleLabel(rule);
+    bodyBtn.title = "Click to edit this filter";
+    bodyBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.builderMetric = rule.field;
+      state.builderOp = rule.op;
+      if (els.filterRuleValue) els.filterRuleValue.value = String(rule.value);
+      setFilterPopoverOpen(true);
+    });
+
+    const rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.className = "filter-pill-remove";
+    rmBtn.textContent = "×";
+    rmBtn.title = "Remove filter";
+    rmBtn.addEventListener("click", () => {
+      state.filterRules.splice(i, 1);
+      applyFiltersAndRender();
+    });
+
+    pill.append(bodyBtn, rmBtn);
+    els.activeFilterPills.appendChild(pill);
+  }
+
+  for (const rule of live) {
+    const pill = document.createElement("span");
+    pill.className = "filter-pill live-pill";
+    pill.title = "Live rule from query bar — press Enter to pin";
+    pill.textContent = `${formatRuleLabel(rule)} ↵`;
+    els.activeFilterPills.appendChild(pill);
+  }
+
+  const hasPills = pinned.length > 0 || live.length > 0;
+  els.activeFilterPills.classList.toggle("hidden", !hasPills);
+
+  const hasAnyFilter =
+    hasPills ||
+    state.watchlistOnly ||
+    state.filterMarket !== "all" ||
+    Boolean(liveMarket && liveMarket !== "all") ||
+    Boolean(els.smartFilterInput?.value.trim()) ||
+    Boolean(els.searchInput?.value.trim());
+  if (els.resetFiltersBtn) {
+    els.resetFiltersBtn.classList.toggle("hidden", !hasAnyFilter);
+  }
+}
+
 function applyFiltersAndRender() {
-  const f = getCurrentFilters();
-  const q = els.searchInput.value.trim().toLowerCase();
+  const { combined, textTerms, liveMarket } = getAllEffectiveRules();
+  const effectiveMarket = liveMarket || state.filterMarket || "all";
+  const topSearch = els.searchInput.value.trim().toLowerCase();
 
   const matches = state.stocks.filter((s) => {
     if (state.watchlistOnly && !state.watchlists.has(s.symbol)) return false;
-    if (q && !String(s.symbol).toLowerCase().includes(q) && !String(s.name || "").toLowerCase().includes(q)) {
+    if (effectiveMarket !== "all" && s.market !== effectiveMarket) return false;
+
+    const haySym = String(s.symbol).toLowerCase();
+    const hayName = String(s.name || "").toLowerCase();
+    if (topSearch && !haySym.includes(topSearch) && !hayName.includes(topSearch)) {
       return false;
     }
-    if (f.market !== "all" && s.market !== f.market) return false;
-    if (f.maxPe !== null && (s.peRatio === null || s.peRatio === undefined || s.peRatio <= 0 || s.peRatio > f.maxPe)) {
-      return false;
+    for (const term of textTerms) {
+      if (!haySym.includes(term) && !hayName.includes(term)) return false;
     }
-    if (f.maxPb !== null && (s.pbRatio === null || s.pbRatio === undefined || s.pbRatio <= 0 || s.pbRatio > f.maxPb)) {
-      return false;
-    }
-    if (f.minYield !== null && (s.dividendYieldPct === null || s.dividendYieldPct === undefined || s.dividendYieldPct < f.minYield)) {
-      return false;
-    }
-    if (f.minRoe !== null && (s.roePct === null || s.roePct === undefined || s.roePct < f.minRoe)) {
-      return false;
-    }
-    if (f.minRevYoy !== null && (s.revenueYoyPct === null || s.revenueYoyPct === undefined || s.revenueYoyPct < f.minRevYoy)) {
-      return false;
-    }
-    if (f.maxDebt !== null && (s.debtRatioPct === null || s.debtRatioPct === undefined || s.debtRatioPct > f.maxDebt)) {
-      return false;
+    for (const rule of combined) {
+      if (!matchesRule(s, rule)) return false;
     }
     return true;
   });
 
-  const [sortField, sortDir] = (els.sortBySelect.value || "dividendYieldPct:desc").split(":");
-  const desc = sortDir === "desc";
+  const sortField = state.sortField || "roe";
+  const desc = (state.sortDir || "desc") === "desc";
   matches.sort((a, b) => {
-    const va = a[sortField];
-    const vb = b[sortField];
-    if (sortField === "symbol") {
-      return desc ? String(vb).localeCompare(String(va)) : String(va).localeCompare(String(vb));
+    if (sortField === "watchlist") {
+      const wa = state.watchlists.has(a.symbol) ? 1 : 0;
+      const wb = state.watchlists.has(b.symbol) ? 1 : 0;
+      if (wa !== wb) return desc ? wb - wa : wa - wb;
+      return String(a.symbol).localeCompare(String(b.symbol));
     }
+    if (sortField === "symbol") {
+      return desc ? String(b.symbol).localeCompare(String(a.symbol)) : String(a.symbol).localeCompare(String(b.symbol));
+    }
+    if (sortField === "name") {
+      const na = String(a.name || a.symbol || "");
+      const nb = String(b.name || b.symbol || "");
+      return desc ? nb.localeCompare(na, "zh-Hant") : na.localeCompare(nb, "zh-Hant");
+    }
+    const va = getStockMetricValue(a, sortField);
+    const vb = getStockMetricValue(b, sortField);
     const aNull = va === null || va === undefined;
     const bNull = vb === null || vb === undefined;
     if (aNull && bNull) return 0;
@@ -537,7 +936,22 @@ function applyFiltersAndRender() {
   });
 
   state.filtered = matches;
+  renderFilterPills();
+  updateSortHeaders();
   renderTable();
+}
+
+function updateSortHeaders() {
+  document.querySelectorAll(".stock-table th.sortable").forEach((th) => {
+    const field = th.dataset.sortField;
+    const isActive = field === state.sortField;
+    th.classList.toggle("sort-active", isActive);
+    th.setAttribute("aria-sort", isActive ? (state.sortDir === "asc" ? "ascending" : "descending") : "none");
+    const ind = th.querySelector(".sort-ind");
+    if (ind) {
+      ind.textContent = isActive ? (state.sortDir === "asc" ? "▲" : "▼") : "⇅";
+    }
+  });
 }
 
 function renderKpis() {
@@ -606,7 +1020,7 @@ function renderTable() {
   if (!state.filtered.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 12;
+    td.colSpan = 11;
     td.className = "empty-cell";
     td.textContent = "No stocks match your current filters.";
     tr.appendChild(td);
@@ -651,14 +1065,13 @@ function renderTable() {
 
     const cells = [
       { text: fmtNum(s.closePrice), cls: `num ${signClass(s.spread)}` },
-      { text: fmtNum(s.peRatio), cls: "num" },
-      { text: fmtNum(s.pbRatio), cls: "num" },
-      { text: fmtNum(s.dividendYieldPct, "%"), cls: "num" },
+      { text: fmtNum(getStockMetricValue(s, "roe"), "%"), cls: "num" },
+      { text: fmtNum(getStockMetricValue(s, "roa"), "%"), cls: "num" },
+      { text: fmtNum(getStockMetricValue(s, "ros"), "%"), cls: "num" },
+      { text: fmtNum(getStockMetricValue(s, "ato"), "%"), cls: "num" },
+      { text: fmtNum(getStockMetricValue(s, "em")), cls: "num" },
       { text: fmtSigned(s.revenueYoyPct, "%"), cls: `num ${signClass(s.revenueYoyPct)}` },
-      { text: fmtNum(s.grossMarginPct, "%"), cls: "num" },
-      { text: fmtNum(s.roePct, "%"), cls: "num" },
       { text: fmtNum(s.debtRatioPct, "%"), cls: "num" },
-      { text: fmtNum(s.latestCashDividend), cls: "num" },
     ];
     for (const c of cells) {
       const td = document.createElement("td");
@@ -2250,6 +2663,25 @@ function renderUserPresets() {
   }
 }
 
+function setSavePresetOpen(open) {
+  if (!els.savePresetForm || !els.savePresetToggleBtn) return;
+  const isOpen = Boolean(open);
+  els.savePresetForm.classList.toggle("hidden", !isOpen);
+  els.savePresetToggleBtn.classList.toggle("hidden", isOpen);
+  if (isOpen) {
+    els.presetNameInput?.focus();
+  } else if (els.presetNameInput) {
+    els.presetNameInput.value = "";
+  }
+}
+
+if (els.savePresetToggleBtn) {
+  els.savePresetToggleBtn.addEventListener("click", () => setSavePresetOpen(true));
+}
+if (els.cancelSavePresetBtn) {
+  els.cancelSavePresetBtn.addEventListener("click", () => setSavePresetOpen(false));
+}
+
 els.savePresetForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const name = els.presetNameInput.value.trim().slice(0, 60);
@@ -2278,10 +2710,10 @@ els.savePresetForm.addEventListener("submit", async (e) => {
       const resp = await fetch("/api/local/presets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, rules: f.rules }),
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      els.presetNameInput.value = "";
+      setSavePresetOpen(false);
       await loadLocalUserData();
       showBanner(`Saved preset "${name}".`);
     } catch (err) {
@@ -2294,7 +2726,8 @@ els.savePresetForm.addEventListener("submit", async (e) => {
   const docId = `${user.uid}_${slug}_${Date.now().toString(36)}`;
   try {
     await setDoc(doc(db, "screenerPresets", docId), payload);
-    els.presetNameInput.value = "";
+    if (f.rules.length) saveExtraPresetRules(docId, f.rules);
+    setSavePresetOpen(false);
     showBanner(`Saved preset "${name}".`);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `screenerPresets/${docId}`);
@@ -2360,20 +2793,97 @@ els.syncCurrentBtn.addEventListener("click", () => {
 });
 
 // ── Event Wiring ─────────────────────────────────────────────────────────────
-for (const input of [
-  els.searchInput,
-  els.filterMarket,
-  els.filterMaxPe,
-  els.filterMaxPb,
-  els.filterMinYield,
-  els.filterMinRoe,
-  els.filterMinRevYoy,
-  els.filterMaxDebt,
-  els.sortBySelect,
-]) {
-  input.addEventListener("input", applyFiltersAndRender);
-  input.addEventListener("change", applyFiltersAndRender);
+els.searchInput.addEventListener("input", applyFiltersAndRender);
+els.searchInput.addEventListener("change", applyFiltersAndRender);
+
+if (els.smartFilterInput) {
+  els.smartFilterInput.addEventListener("input", applyFiltersAndRender);
+  els.smartFilterInput.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const parsed = parseSmartQuery(els.smartFilterInput.value);
+      if (parsed.market) setMarketFilter(parsed.market);
+      for (const r of parsed.rules) upsertFilterRule(r);
+      if (parsed.rules.length || parsed.market) {
+        els.smartFilterInput.value = parsed.textTerms.join(" ");
+        applyFiltersAndRender();
+      }
+    } else if (e.key === "Backspace" && !els.smartFilterInput.value && state.filterRules.length) {
+      state.filterRules.pop();
+      applyFiltersAndRender();
+    }
+  });
 }
+
+if (els.marketSeg) {
+  els.marketSeg.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setMarketFilter(btn.dataset.market);
+      applyFiltersAndRender();
+    });
+  });
+}
+
+function commitFilterBuilderRule() {
+  if (!els.filterRuleValue) return;
+  const raw = els.filterRuleValue.value.trim();
+  const val = Number(raw);
+  if (!raw || !Number.isFinite(val)) {
+    els.filterRuleValue.focus();
+    return;
+  }
+  upsertFilterRule({ field: state.builderMetric, op: state.builderOp, value: val });
+  els.filterRuleValue.value = "";
+  setFilterPopoverOpen(false);
+  applyFiltersAndRender();
+}
+
+if (els.addFilterBtn && els.addFilterPopover) {
+  els.addFilterBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setFilterPopoverOpen(els.addFilterPopover.classList.contains("hidden"));
+  });
+  els.addFilterPopover.addEventListener("click", (e) => e.stopPropagation());
+  if (els.filterOpGroup) {
+    els.filterOpGroup.querySelectorAll(".op-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.builderOp = btn.dataset.op;
+        renderFilterBuilder();
+        els.filterRuleValue?.focus();
+      });
+    });
+  }
+  if (els.applyFilterRuleBtn) {
+    els.applyFilterRuleBtn.addEventListener("click", commitFilterBuilderRule);
+  }
+  if (els.filterRuleValue) {
+    els.filterRuleValue.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitFilterBuilderRule();
+      }
+    });
+  }
+  document.addEventListener("click", () => setFilterPopoverOpen(false));
+}
+
+document.querySelectorAll(".stock-table th.sortable").forEach((th) => {
+  const btn = th.querySelector(".th-sort-btn");
+  if (!btn) return;
+  btn.addEventListener("click", () => {
+    const field = th.dataset.sortField;
+    const defaultDir = th.dataset.defaultDir || "desc";
+    if (state.sortField === field) {
+      state.sortDir = state.sortDir === "desc" ? "asc" : "desc";
+    } else {
+      state.sortField = field;
+      state.sortDir = defaultDir;
+    }
+    applyFiltersAndRender();
+  });
+});
+updateSortHeaders();
 
 els.watchlistOnlyBtn.addEventListener("click", () => {
   state.watchlistOnly = !state.watchlistOnly;
@@ -2383,18 +2893,48 @@ els.watchlistOnlyBtn.addEventListener("click", () => {
 
 els.resetFiltersBtn.addEventListener("click", () => {
   els.searchInput.value = "";
+  if (els.smartFilterInput) els.smartFilterInput.value = "";
   state.watchlistOnly = false;
   els.watchlistOnlyBtn.classList.remove("active");
-  setFilters({ market: "all" });
+  setSavePresetOpen(false);
+  setFilters({ market: "all", rules: [] });
 });
 
 els.builtInPresets.addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-preset]");
   if (!btn) return;
   const preset = btn.dataset.preset;
-  if (preset === "value") setFilters({ market: "all", maxPe: 16, minYield: 3.5 });
-  if (preset === "quality") setFilters({ market: "all", minRoe: 18, maxDebt: 60 });
-  if (preset === "growth") setFilters({ market: "all", minRevYoy: 20 });
+  const roeFloor = state.dupontPeriod === "yearly" ? 15 : 5;
+  if (preset === "quality") {
+    setFilters({
+      market: "all",
+      rules: [
+        { field: "roe", op: ">=", value: roeFloor },
+        { field: "debtRatioPct", op: "<=", value: 50 },
+      ],
+    });
+  } else if (preset === "margin") {
+    setFilters({
+      market: "all",
+      rules: [
+        { field: "ros", op: ">=", value: 20 },
+        { field: "debtRatioPct", op: "<=", value: 50 },
+      ],
+    });
+  } else if (preset === "growth") {
+    setFilters({
+      market: "all",
+      rules: [{ field: "revenueYoyPct", op: ">=", value: 20 }],
+    });
+  } else if (preset === "value") {
+    setFilters({
+      market: "all",
+      rules: [
+        { field: "peRatio", op: "<=", value: 16 },
+        { field: "dividendYieldPct", op: ">=", value: 3.5 },
+      ],
+    });
+  }
 });
 
 function setActiveChartTab(chartId) {
@@ -2473,6 +3013,7 @@ document.querySelectorAll("#dupontPeriodToggle .period-btn").forEach((btn) => {
     document.querySelectorAll("#dupontPeriodToggle .period-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     state.dupontPeriod = btn.dataset.period;
+    applyFiltersAndRender();
     const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
     if (stock) renderChart(stock);
   });
@@ -2592,7 +3133,11 @@ document.addEventListener("keydown", (e) => {
   }
 
   if (e.key === "Escape") {
-    if (els.chartMoreMenu && !els.chartMoreMenu.classList.contains("hidden")) {
+    if (els.addFilterPopover && !els.addFilterPopover.classList.contains("hidden")) {
+      setFilterPopoverOpen(false);
+    } else if (els.savePresetForm && !els.savePresetForm.classList.contains("hidden")) {
+      setSavePresetOpen(false);
+    } else if (els.chartMoreMenu && !els.chartMoreMenu.classList.contains("hidden")) {
       setChartMoreOpen(false);
     } else if (state.sidebarExpanded) {
       setSidebarExpanded(false);

@@ -90,100 +90,94 @@
           </div>
 
           <div class="sidebar-scroll">
-            <!-- Screener Filters & Saved Presets -->
-            <details class="sidebar-filters" open>
-              <summary class="sidebar-filters-summary">
-                <span>Screener Filters &amp; Presets</span>
-                <div class="panel-actions" onclick="event.stopPropagation()">
-                  <button id="watchlistOnlyBtn" type="button" class="chip">★ Watchlist Only</button>
-                  <button id="resetFiltersBtn" type="button" class="btn btn-ghost btn-sm">Reset</button>
+            <!-- Smart Filter Bar (Hybrid: query bar + clickable filter pills + presets) -->
+            <section class="smart-filter-bar" aria-label="Screener filters">
+              <div class="smart-filter-top">
+                <div class="smart-input-wrap">
+                  <span class="smart-input-icon" aria-hidden="true">⌕</span>
+                  <input
+                    id="smartFilterInput"
+                    type="search"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="Type rules (roe>=5 debt<50 ros>20) or ticker... Enter to pin"
+                    aria-label="Smart filter query"
+                  />
                 </div>
-              </summary>
 
-              <div class="filters-grid">
-                <label class="field">
-                  <span>Market</span>
-                  <select id="filterMarket">
-                    <option value="all">All (TWSE + TPEx)</option>
-                    <option value="上市">TWSE (上市)</option>
-                    <option value="上櫃">TPEx (上櫃)</option>
-                  </select>
-                </label>
-                <label class="field">
-                  <span>Max P/E</span>
-                  <input id="filterMaxPe" type="number" step="0.5" min="0" placeholder="e.g. 20" />
-                </label>
-                <label class="field">
-                  <span>Max P/B</span>
-                  <input id="filterMaxPb" type="number" step="0.1" min="0" placeholder="e.g. 3.0" />
-                </label>
-                <label class="field">
-                  <span>Min Yield %</span>
-                  <input id="filterMinYield" type="number" step="0.5" min="0" placeholder="e.g. 3.5" />
-                </label>
-                <label class="field">
-                  <span>Min ROE %</span>
-                  <input id="filterMinRoe" type="number" step="1" placeholder="e.g. 15" />
-                </label>
-                <label class="field">
-                  <span>Min Rev YoY %</span>
-                  <input id="filterMinRevYoy" type="number" step="1" placeholder="e.g. 10" />
-                </label>
-                <label class="field">
-                  <span>Max Debt %</span>
-                  <input id="filterMaxDebt" type="number" step="5" min="0" max="100" placeholder="e.g. 60" />
-                </label>
-                <label class="field">
-                  <span>Sort By</span>
-                  <select id="sortBySelect">
-                    <option value="dividendYieldPct:desc">Div Yield % (High → Low)</option>
-                    <option value="peRatio:asc">P/E Ratio (Low → High)</option>
-                    <option value="pbRatio:asc">P/B Ratio (Low → High)</option>
-                    <option value="roePct:desc">ROE % (High → Low)</option>
-                    <option value="revenueYoyPct:desc">Rev YoY % (High → Low)</option>
-                    <option value="grossMarginPct:desc">Gross Margin % (High → Low)</option>
-                    <option value="closePrice:desc">Close Price (High → Low)</option>
-                    <option value="symbol:asc">Symbol (A → Z)</option>
-                  </select>
-                </label>
+                <div class="market-seg" id="marketSeg" role="group" aria-label="Market filter">
+                  <button type="button" class="seg-btn active" data-market="all">All</button>
+                  <button type="button" class="seg-btn" data-market="上市">TWSE</button>
+                  <button type="button" class="seg-btn" data-market="上櫃">TPEx</button>
+                </div>
+
+                <button id="watchlistOnlyBtn" type="button" class="chip" title="Show starred watchlist stocks only">★ Watchlist</button>
+
+                <div id="addFilterWrap" class="add-filter-wrap">
+                  <button id="addFilterBtn" type="button" class="btn btn-secondary btn-sm" aria-expanded="false" aria-haspopup="true">+ Filter</button>
+                  <div id="addFilterPopover" class="filter-popover hidden" role="dialog" aria-label="Add filter rule">
+                    <div class="filter-popover-title">Choose metric</div>
+                    <div id="filterMetricPicker" class="filter-metric-grid"></div>
+                    <div class="filter-popover-row">
+                      <div id="filterOpGroup" class="op-seg" role="group" aria-label="Operator">
+                        <button type="button" class="op-btn active" data-op=">=">≥</button>
+                        <button type="button" class="op-btn" data-op="<=">≤</button>
+                        <button type="button" class="op-btn" data-op=">">&gt;</button>
+                        <button type="button" class="op-btn" data-op="<">&lt;</button>
+                      </div>
+                      <input id="filterRuleValue" type="number" step="0.5" placeholder="Value" aria-label="Filter value" />
+                      <span id="filterRuleUnit" class="filter-rule-unit">%</span>
+                      <button id="applyFilterRuleBtn" type="button" class="btn btn-primary btn-sm">Add</button>
+                    </div>
+                    <div id="filterQuickValues" class="filter-quick-values"></div>
+                  </div>
+                </div>
+
+                <button id="resetFiltersBtn" type="button" class="btn btn-ghost btn-sm hidden">Reset</button>
               </div>
+
+              <div id="activeFilterPills" class="active-filter-pills hidden" aria-label="Active filters"></div>
 
               <div class="presets-bar">
                 <span class="presets-label">Presets:</span>
                 <div class="presets-list" id="builtInPresets">
-                  <button type="button" class="chip" data-preset="value">Value &amp; High Yield</button>
-                  <button type="button" class="chip" data-preset="quality">Quality Compounders</button>
-                  <button type="button" class="chip" data-preset="growth">Revenue Momentum</button>
+                  <button type="button" class="chip" data-preset="quality">Quality</button>
+                  <button type="button" class="chip" data-preset="margin">High Margin</button>
+                  <button type="button" class="chip" data-preset="growth">Growth</button>
+                  <button type="button" class="chip" data-preset="value">Value</button>
                 </div>
                 <div class="presets-list" id="userPresetsList"></div>
-                <form id="savePresetForm" class="save-preset-form">
-                  <input id="presetNameInput" type="text" maxlength="60" placeholder="Save current filter as..." aria-label="Preset name" />
-                  <button type="submit" class="btn btn-secondary btn-sm">Save Preset</button>
-                </form>
+                <div class="save-preset-wrap">
+                  <button id="savePresetToggleBtn" type="button" class="chip chip-save" title="Save current active filters as a preset">+ Save</button>
+                  <form id="savePresetForm" class="save-preset-form hidden">
+                    <input id="presetNameInput" type="text" maxlength="60" placeholder="Preset name..." aria-label="Preset name" />
+                    <button type="submit" class="btn btn-primary btn-sm">Save</button>
+                    <button id="cancelSavePresetBtn" type="button" class="btn btn-ghost btn-sm">×</button>
+                  </form>
+                </div>
               </div>
-            </details>
+            </section>
 
             <!-- Results Table -->
             <div class="table-scroll">
               <table class="stock-table">
                 <thead>
                   <tr>
-                    <th class="col-star" aria-label="Watchlist">★</th>
-                    <th>Symbol</th>
-                    <th>Name</th>
-                    <th class="num">Close</th>
-                    <th class="num">P/E</th>
-                    <th class="num">P/B</th>
-                    <th class="num">Yield%</th>
-                    <th class="num">Rev YoY%</th>
-                    <th class="num">GM%</th>
-                    <th class="num">ROE%</th>
-                    <th class="num">Debt%</th>
-                    <th class="num">Cash Div</th>
+                    <th class="col-star sortable" data-sort-field="watchlist" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Watchlist"><span>★</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="sortable" data-sort-field="symbol" data-default-dir="asc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Symbol"><span>Symbol</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="sortable" data-sort-field="name" data-default-dir="asc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Name"><span>Name</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="closePrice" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Close Price"><span>Close</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="roe" data-default-dir="desc" aria-sort="descending"><button type="button" class="th-sort-btn" title="Sort by ROE — Return on Equity (Net Income / Equity)"><span>ROE%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="roa" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by ROA — Return on Assets (Net Income / Total Assets)"><span>ROA%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="ros" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by ROS — Return on Sales / Net Margin (Net Income / Revenue)"><span>ROS%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="ato" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by ATO — Total Asset Turnover (Revenue / Total Assets)"><span>ATO%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="em" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by EM — Equity Multiplier / Financial Leverage (Total Assets / Equity)"><span>EM</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="revenueYoyPct" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Revenue YoY %"><span>Rev YoY%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="debtRatioPct" data-default-dir="asc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Debt Ratio %"><span>Debt%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
                   </tr>
                 </thead>
                 <tbody id="stocksTableBody">
-                  <tr><td colspan="12" class="empty-cell">Loading Taiwan stock data...</td></tr>
+                  <tr><td colspan="11" class="empty-cell">Loading Taiwan stock data...</td></tr>
                 </tbody>
               </table>
             </div>

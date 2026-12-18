@@ -1250,7 +1250,7 @@ if (USE_SQLITE && sqliteStore) {
     const now = new Date().toISOString();
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "preset";
     const id = `local_${slug}_${Date.now().toString(36)}`;
-    const market = ["all", "twse", "tpex"].includes(body.market) ? body.market : "all";
+    const market = ["all", "上市", "上櫃", "twse", "tpex"].includes(body.market) ? body.market : "all";
     const preset = {
       id,
       ownerId: "local",
@@ -1262,6 +1262,18 @@ if (USE_SQLITE && sqliteStore) {
     for (const key of ["maxPe", "maxPb", "minYield", "minRoe", "minRevYoy", "maxDebt"]) {
       const val = parseNum(body[key]);
       if (val !== null) preset[key] = val;
+    }
+    if (Array.isArray(body.rules) && body.rules.length) {
+      const validOps = new Set([">=", "<=", ">", "<", "="]);
+      const cleaned = body.rules
+        .slice(0, 20)
+        .map((r) => ({
+          field: String(r?.field || "").slice(0, 32),
+          op: validOps.has(r?.op) ? r.op : ">=",
+          value: parseNum(r?.value),
+        }))
+        .filter((r) => r.field && r.value !== null);
+      if (cleaned.length) preset.rules = cleaned;
     }
     try {
       sqliteStore.upsertPreset(preset);
