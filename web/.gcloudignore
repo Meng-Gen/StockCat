@@ -7,3 +7,7 @@
 /*.md
 node_modules/.cache/
 .cache/
+/data/
+*.db
+*.db-wal
+*.db-shm

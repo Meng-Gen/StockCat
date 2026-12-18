@@ -67,15 +67,20 @@ gcloud alpha run domain-mappings delete \
 
 ---
 
-## 2. Running Locally (Development / Personal Machine)
+## 2. Running Locally with SQLite (Zero Firebase / GCP Setup)
+
+On a fresh clone (without `web/firebase-applet-config.json`), `web/server.js` automatically uses **local SQLite** (`web/data/stockcat-web.db`) via Node.js 22's built-in `node:sqlite` — no Firebase project, `gcloud` login, or Google Sign-In required:
 
 ```bash
 cd web
 npm install
 npm run build
-PORT=8080 npm start   # http://localhost:8080
+npm run start:local   # or: PORT=8080 STORAGE=sqlite npm start
 ```
-> Always open `http://localhost:8080` (not `127.0.0.1`) when testing Google Sign-In locally.
+
+Open **`http://localhost:8080`** in your browser.
+- Synced stocks (daily prices, DuPont, Capital Structure, Evaluation Index, Expected Price), watchlists, thesis notes, and saved presets are all persisted in `web/data/stockcat-web.db` (override path with `SQLITE_PATH=/path/to/my.db`).
+- To test against **Firestore + Google Sign-In** locally instead, create `web/firebase-applet-config.json` from `web/firebase-applet-config.example.json`, run `gcloud auth application-default login`, and start with `PORT=8080 npm start` (always open `http://localhost:8080`, not `127.0.0.1`).
 
 ---
 

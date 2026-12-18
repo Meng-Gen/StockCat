@@ -12,20 +12,75 @@ import {
   enrichMonthlyRevenue,
   getSeedStocks,
 } from "./src/seedData.js";
+import { createSqliteStore } from "./src/sqliteStore.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const firebaseConfig = JSON.parse(
-  fs.readFileSync(path.join(__dirname, "firebase-applet-config.json"), "utf8"),
-);
+const firebaseConfigPath = path.join(__dirname, "firebase-applet-config.json");
+const hasFirebaseConfig = fs.existsSync(firebaseConfigPath);
+const requestedStorage = String(process.env.STORAGE || "").trim().toLowerCase();
+const IS_CLOUD_RUN = Boolean(process.env.K_SERVICE);
+const USE_SQLITE =
+  !IS_CLOUD_RUN &&
+  (requestedStorage === "sqlite" || (requestedStorage !== "firestore" && !hasFirebaseConfig));
 
-const adminApp = getAdminApps().length
-  ? getAdminApps()[0]
-  : initializeAdminApp({ projectId: firebaseConfig.projectId });
+let firebaseConfig = null;
+let adminAuth = null;
+let sqliteStore = null;
+let stockStore = null;
 
-const adminAuth = getAdminAuth(adminApp);
-const db = getAdminFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+if (USE_SQLITE) {
+  const dbPath = process.env.SQLITE_PATH
+    ? path.resolve(process.env.SQLITE_PATH)
+    : path.join(__dirname, "data", "stockcat-web.db");
+  sqliteStore = await createSqliteStore(dbPath);
+  stockStore = sqliteStore;
+} else {
+  if (!hasFirebaseConfig) {
+    throw new Error(
+      `Missing ${firebaseConfigPath}. Copy firebase-applet-config.example.json or run with STORAGE=sqlite for local SQLite mode.`,
+    );
+  }
+  firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, "utf8"));
+  const adminApp = getAdminApps().length
+    ? getAdminApps()[0]
+    : initializeAdminApp({ projectId: firebaseConfig.projectId });
+  adminAuth = getAdminAuth(adminApp);
+  const db = getAdminFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+
+  stockStore = {
+    async getAllStocks() {
+      const snap = await db.collection("stocks").get();
+      return snap.docs
+        .map((d) => d.data())
+        .sort((a, b) => String(a.symbol).localeCompare(String(b.symbol)));
+    },
+    async getStock(symbol) {
+      const snap = await db.collection("stocks").doc(symbol).get();
+      return snap.exists ? snap.data() : null;
+    },
+    async setStock(stock) {
+      await db.collection("stocks").doc(stock.symbol).set(stock);
+    },
+    async setStocksBatch(stocks) {
+      if (!stocks.length) return;
+      const batch = db.batch();
+      for (const stock of stocks) {
+        batch.set(db.collection("stocks").doc(stock.symbol), stock);
+      }
+      await batch.commit();
+    },
+    async mergeStocksBatch(items) {
+      if (!items.length) return;
+      const batch = db.batch();
+      for (const { symbol, patch } of items) {
+        batch.set(db.collection("stocks").doc(symbol), patch, { merge: true });
+      }
+      await batch.commit();
+    },
+  };
+}
 
 const app = express();
 app.use(express.json({ limit: "256kb" }));
@@ -869,8 +924,7 @@ async function refreshTrackedFromOpenApi(existingStocks) {
     }
   }
 
-  const batch = db.batch();
-  let updatedCount = 0;
+  const updates = [];
   const nowIso = new Date().toISOString();
 
   for (const stock of existingStocks) {
@@ -911,19 +965,22 @@ async function refreshTrackedFromOpenApi(existingStocks) {
       if (v.pbRatio !== null) updated.pbRatio = v.pbRatio;
       if (v.dividendYieldPct !== null) updated.dividendYieldPct = v.dividendYieldPct;
     }
-    batch.set(db.collection("stocks").doc(stock.symbol), updated, { merge: true });
-    updatedCount += 1;
+    updates.push({ symbol: stock.symbol, patch: updated });
   }
 
-  if (updatedCount > 0) {
-    await batch.commit();
+  if (updates.length > 0) {
+    await stockStore.mergeStocksBatch(updates);
   }
-  return updatedCount;
+  return updates.length;
 }
 
 // ── Auth Middleware for Privileged Sync Routes ──────────────────────────────
 
 async function requireVerifiedUser(req, res, next) {
+  if (USE_SQLITE && !IS_CLOUD_RUN) {
+    req.user = { uid: "local", email: "local@sqlite" };
+    return next();
+  }
   const header = req.headers.authorization || "";
   if (!header.startsWith("Bearer ")) {
     return res.status(401).json({ error: "Authentication required. Please sign in with Google." });
@@ -943,28 +1000,28 @@ let seedPromise = null;
 async function ensureStocksSeeded() {
   if (!seedPromise) {
     seedPromise = (async () => {
-      const snap = await db.collection("stocks").get();
-      if (!snap.empty) {
+      const existing = await stockStore.getAllStocks();
+      if (existing.length) {
         const seedBySym = new Map(getSeedStocks().map((s) => [s.symbol, s]));
-        const missingCapDocs = snap.docs.filter((d) => !d.data().capitalStructure?.length);
+        const missingCapDocs = existing.filter((d) => !d.capitalStructure?.length);
         const liveCapBySym = new Map();
         if (missingCapDocs.length) {
           await Promise.allSettled(
             missingCapDocs.map(async (d) => {
-              const sym = d.data().symbol || d.id;
+              const sym = d.symbol;
               const rows = await fetchCapitalStructure(sym);
               if (rows.length) liveCapBySym.set(sym, rows);
             }),
           );
         }
 
-        const missingDailyDocs = snap.docs.filter((d) => !d.data().dailyPrices?.length);
+        const missingDailyDocs = existing.filter((d) => !d.dailyPrices?.length);
         const liveDailyBySym = new Map();
         if (missingDailyDocs.length) {
           const startDaily = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
           await Promise.allSettled(
             missingDailyDocs.map(async (d) => {
-              const sym = d.data().symbol || d.id;
+              const sym = d.symbol;
               const raw = await fetchFinMindDataset("TaiwanStockPrice", sym, startDaily);
               const bars = raw
                 .map((r) => ({
@@ -991,8 +1048,7 @@ async function ensureStocksSeeded() {
         }
 
         const toBackfill = [];
-        for (const docSnap of snap.docs) {
-          const data = docSnap.data();
+        for (const data of existing) {
           const patch = {};
           if (!data.dupont || (!data.dupont.quarterly?.length && !data.dupont.yearly?.length)) {
             patch.dupont = buildDupontFromMetrics(data.netMarginPct, data.roePct, data.debtRatioPct);
@@ -1047,29 +1103,21 @@ async function ensureStocksSeeded() {
             }
           }
           if (Object.keys(patch).length) {
-            toBackfill.push({ ref: docSnap.ref, patch });
+            toBackfill.push({ symbol: data.symbol, patch });
           }
         }
         if (toBackfill.length) {
-          const batch = db.batch();
-          for (const item of toBackfill) {
-            batch.set(item.ref, item.patch, { merge: true });
-          }
-          await batch.commit();
+          await stockStore.mergeStocksBatch(toBackfill);
         }
         return;
       }
       const seeds = getSeedStocks();
-      const batch = db.batch();
-      for (const stock of seeds) {
-        batch.set(db.collection("stocks").doc(stock.symbol), stock);
-      }
-      await batch.commit();
+      await stockStore.setStocksBatch(seeds);
       // Best-effort live price/valuation overlay from TWSE/TPEx OpenAPI
       try {
         await refreshTrackedFromOpenApi(seeds);
       } catch (_err) {
-        // Baseline seed is already persisted in Firestore
+        // Baseline seed is already persisted
       }
     })().catch((err) => {
       seedPromise = null;
@@ -1082,16 +1130,20 @@ async function ensureStocksSeeded() {
 // ── API Endpoints ───────────────────────────────────────────────────────────
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true });
+  res.json({ ok: true, storageMode: USE_SQLITE ? "sqlite" : "firestore" });
+});
+
+app.get("/api/config", (_req, res) => {
+  res.json({
+    storageMode: USE_SQLITE ? "sqlite" : "firestore",
+    firebaseConfig: USE_SQLITE ? null : firebaseConfig,
+  });
 });
 
 app.get("/api/stocks", async (_req, res) => {
   try {
     await ensureStocksSeeded();
-    const snap = await db.collection("stocks").get();
-    const stocks = snap.docs
-      .map((d) => d.data())
-      .sort((a, b) => String(a.symbol).localeCompare(String(b.symbol)));
+    const stocks = await stockStore.getAllStocks();
     res.json({ stocks });
   } catch (err) {
     console.error("GET /api/stocks failed:", err);
@@ -1105,8 +1157,7 @@ app.post("/api/sync", requireVerifiedUser, async (req, res) => {
     const { symbol, mode } = req.body || {};
 
     if (mode === "market") {
-      const snap = await db.collection("stocks").get();
-      const existing = snap.docs.map((d) => d.data());
+      const existing = await stockStore.getAllStocks();
       const updatedCount = await refreshTrackedFromOpenApi(existing);
       return res.json({ updatedCount, mode: "market" });
     }
@@ -1116,16 +1167,125 @@ app.post("/api/sync", requireVerifiedUser, async (req, res) => {
       return res.status(400).json({ error: "Please enter a valid Taiwan stock symbol (e.g. 2330 or 6894)." });
     }
 
-    const docRef = db.collection("stocks").doc(cleanSymbol);
-    const existingSnap = await docRef.get();
-    const synced = await syncSingleSymbolFromLive(cleanSymbol, existingSnap.exists ? existingSnap.data() : null);
-    await docRef.set(synced);
+    const existing = await stockStore.getStock(cleanSymbol);
+    const synced = await syncSingleSymbolFromLive(cleanSymbol, existing);
+    await stockStore.setStock(synced);
     return res.json({ stock: synced });
   } catch (err) {
     console.error("POST /api/sync failed:", err);
     res.status(502).json({ error: err instanceof Error ? err.message : "Live market sync failed." });
   }
 });
+
+// ── Local SQLite Watchlist & Screener Preset Routes (Local Mode Only) ───────
+
+if (USE_SQLITE && sqliteStore) {
+  app.get("/api/local/watchlists", (_req, res) => {
+    try {
+      res.json({ watchlists: sqliteStore.getWatchlists() });
+    } catch (err) {
+      console.error("GET /api/local/watchlists failed:", err);
+      res.status(500).json({ error: "Failed to load local watchlists." });
+    }
+  });
+
+  app.put("/api/local/watchlists/:symbol", (req, res) => {
+    const cleanSymbol = String(req.params.symbol || "").trim().toUpperCase();
+    if (!/^[A-Za-z0-9]{4,10}$/.test(cleanSymbol)) {
+      return res.status(400).json({ error: "Invalid stock symbol." });
+    }
+    const body = req.body || {};
+    const now = new Date().toISOString();
+    const item = {
+      id: `local_${cleanSymbol}`,
+      ownerId: "local",
+      symbol: cleanSymbol,
+      stockName: String(body.stockName || cleanSymbol).slice(0, 80),
+      thesis: String(body.thesis || "").slice(0, 500),
+      createdAt: typeof body.createdAt === "string" && body.createdAt ? body.createdAt : now,
+      updatedAt: now,
+    };
+    const tp = parseNum(body.targetPrice);
+    if (tp !== null && tp > 0) {
+      item.targetPrice = tp;
+    }
+    try {
+      sqliteStore.upsertWatchlist(item);
+      return res.json({ item });
+    } catch (err) {
+      console.error("PUT /api/local/watchlists failed:", err);
+      return res.status(500).json({ error: "Failed to save local watchlist item." });
+    }
+  });
+
+  app.delete("/api/local/watchlists/:symbol", (req, res) => {
+    const cleanSymbol = String(req.params.symbol || "").trim().toUpperCase();
+    if (!/^[A-Za-z0-9]{4,10}$/.test(cleanSymbol)) {
+      return res.status(400).json({ error: "Invalid stock symbol." });
+    }
+    try {
+      sqliteStore.deleteWatchlist(cleanSymbol);
+      return res.json({ ok: true });
+    } catch (err) {
+      console.error("DELETE /api/local/watchlists failed:", err);
+      return res.status(500).json({ error: "Failed to delete local watchlist item." });
+    }
+  });
+
+  app.get("/api/local/presets", (_req, res) => {
+    try {
+      res.json({ presets: sqliteStore.getPresets() });
+    } catch (err) {
+      console.error("GET /api/local/presets failed:", err);
+      res.status(500).json({ error: "Failed to load local presets." });
+    }
+  });
+
+  app.post("/api/local/presets", (req, res) => {
+    const body = req.body || {};
+    const name = String(body.name || "").trim().slice(0, 60);
+    if (!name) {
+      return res.status(400).json({ error: "Preset name is required." });
+    }
+    const now = new Date().toISOString();
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "preset";
+    const id = `local_${slug}_${Date.now().toString(36)}`;
+    const market = ["all", "twse", "tpex"].includes(body.market) ? body.market : "all";
+    const preset = {
+      id,
+      ownerId: "local",
+      name,
+      market,
+      createdAt: now,
+      updatedAt: now,
+    };
+    for (const key of ["maxPe", "maxPb", "minYield", "minRoe", "minRevYoy", "maxDebt"]) {
+      const val = parseNum(body[key]);
+      if (val !== null) preset[key] = val;
+    }
+    try {
+      sqliteStore.upsertPreset(preset);
+      return res.json({ preset });
+    } catch (err) {
+      console.error("POST /api/local/presets failed:", err);
+      return res.status(500).json({ error: "Failed to save local preset." });
+    }
+  });
+
+  app.delete("/api/local/presets/:id", (req, res) => {
+    const id = String(req.params.id || "").trim();
+    if (!id || id.length > 100) {
+      return res.status(400).json({ error: "Invalid preset ID." });
+    }
+    try {
+      sqliteStore.deletePreset(id);
+      return res.json({ ok: true });
+    } catch (err) {
+      console.error("DELETE /api/local/presets failed:", err);
+      return res.status(500).json({ error: "Failed to delete local preset." });
+    }
+  });
+}
 
 app.get("*", (_req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
@@ -1135,5 +1295,6 @@ const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.K_SERVICE ? "0.0.0.0" : "127.0.0.1";
 
 app.listen(PORT, HOST, () => {
-  console.log(`StockCat dashboard listening at http://localhost:${PORT}`);
+  const modeLabel = USE_SQLITE ? `SQLite (${sqliteStore.dbPath})` : `Firestore (${firebaseConfig.projectId}/${firebaseConfig.firestoreDatabaseId})`;
+  console.log(`StockCat dashboard listening at http://localhost:${PORT} [${modeLabel}]`);
 });

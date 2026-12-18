@@ -18,7 +18,6 @@ import {
   where,
 } from "firebase/firestore";
 import Chart from "chart.js/auto";
-import firebaseConfig from "../firebase-applet-config.json";
 
 // ── 127.0.0.1 -> localhost normalization (Firebase Auth rejects numeric IPv4) ─
 const standaloneUrl = new URL(window.location.href);
@@ -27,10 +26,10 @@ if (standaloneUrl.hostname === "127.0.0.1") {
   window.location.replace(standaloneUrl.toString());
 }
 
-// ── Firebase Initialization ──────────────────────────────────────────────────
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// ── Firebase Handles (initialized at boot only when backend uses Firestore) ──
+let app = null;
+let auth = null;
+let db = null;
 
 const OperationType = {
   CREATE: "create",
@@ -42,7 +41,7 @@ const OperationType = {
 };
 
 function handleFirestoreError(error, operationType, path) {
-  const u = auth.currentUser;
+  const u = auth?.currentUser;
   const errInfo = {
     error: error instanceof Error ? error.message : String(error),
     operationType,
@@ -93,6 +92,7 @@ function saveOptionalCharts() {
 }
 
 const state = {
+  storageMode: "firestore",
   stocks: [],
   filtered: [],
   selectedSymbol: null,
@@ -252,8 +252,16 @@ function median(values) {
   return valid.length % 2 ? valid[mid] : (valid[mid - 1] + valid[mid]) / 2;
 }
 
-// ── Authentication (signInWithPopup only) ────────────────────────────────────
+// ── Authentication & Storage Mode ────────────────────────────────────────────
+function isLocalSqliteMode() {
+  return state.storageMode === "sqlite";
+}
+
 async function ensureSignedIn() {
+  if (isLocalSqliteMode()) {
+    return state.user || { uid: "local", displayName: "Local SQLite" };
+  }
+  if (!auth) return null;
   if (auth.currentUser) return auth.currentUser;
   if (window.location.hostname === "127.0.0.1") {
     const target = new URL(window.location.href);
@@ -288,6 +296,16 @@ async function ensureSignedIn() {
 
 function renderAuthArea() {
   els.authArea.innerHTML = "";
+  if (isLocalSqliteMode()) {
+    const pill = document.createElement("div");
+    pill.className = "user-pill";
+    pill.title = "Running locally with SQLite storage — watchlists, notes, presets, and synced stocks are saved to your local .db file.";
+    const label = document.createElement("span");
+    label.textContent = "Local SQLite";
+    pill.appendChild(label);
+    els.authArea.appendChild(pill);
+    return;
+  }
   if (state.user) {
     const pill = document.createElement("div");
     pill.className = "user-pill";
@@ -318,62 +336,94 @@ function renderAuthArea() {
   }
 }
 
-onAuthStateChanged(auth, (user) => {
-  state.user = user;
-  renderAuthArea();
-
-  if (unsubWatchlist) {
-    unsubWatchlist();
-    unsubWatchlist = null;
-  }
-  if (unsubPresets) {
-    unsubPresets();
-    unsubPresets = null;
-  }
-
-  if (!user) {
-    state.watchlists.clear();
-    state.presets = [];
+async function loadLocalUserData() {
+  try {
+    const [wlResp, presetResp] = await Promise.all([
+      fetch("/api/local/watchlists"),
+      fetch("/api/local/presets"),
+    ]);
+    if (wlResp.ok) {
+      const { watchlists = [] } = await wlResp.json();
+      state.watchlists.clear();
+      for (const item of watchlists) {
+        if (item?.symbol) state.watchlists.set(item.symbol, item);
+      }
+      els.kpiWatchlist.textContent = String(state.watchlists.size);
+    }
+    if (presetResp.ok) {
+      const { presets = [] } = await presetResp.json();
+      state.presets = presets;
+    }
     renderUserPresets();
     applyFiltersAndRender();
     renderDetail();
-    return;
+  } catch (err) {
+    console.error("Failed to load local SQLite user data:", err);
   }
+}
 
-  const wlQuery = query(collection(db, "watchlists"), where("ownerId", "==", user.uid));
-  unsubWatchlist = onSnapshot(
-    wlQuery,
-    (snap) => {
+function initFirebaseBackend(firebaseConfig) {
+  app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+  onAuthStateChanged(auth, (user) => {
+    state.user = user;
+    renderAuthArea();
+
+    if (unsubWatchlist) {
+      unsubWatchlist();
+      unsubWatchlist = null;
+    }
+    if (unsubPresets) {
+      unsubPresets();
+      unsubPresets = null;
+    }
+
+    if (!user) {
       state.watchlists.clear();
-      snap.forEach((docSnap) => {
-        const data = docSnap.data();
-        if (data?.symbol) {
-          state.watchlists.set(data.symbol, { id: docSnap.id, ...data });
-        }
-      });
-      els.kpiWatchlist.textContent = String(state.watchlists.size);
+      state.presets = [];
+      renderUserPresets();
       applyFiltersAndRender();
       renderDetail();
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, "watchlists"),
-  );
+      return;
+    }
 
-  const presetQuery = query(collection(db, "screenerPresets"), where("ownerId", "==", user.uid));
-  unsubPresets = onSnapshot(
-    presetQuery,
-    (snap) => {
-      state.presets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      renderUserPresets();
-    },
-    (err) => handleFirestoreError(err, OperationType.LIST, "screenerPresets"),
-  );
-});
+    const wlQuery = query(collection(db, "watchlists"), where("ownerId", "==", user.uid));
+    unsubWatchlist = onSnapshot(
+      wlQuery,
+      (snap) => {
+        state.watchlists.clear();
+        snap.forEach((docSnap) => {
+          const data = docSnap.data();
+          if (data?.symbol) {
+            state.watchlists.set(data.symbol, { id: docSnap.id, ...data });
+          }
+        });
+        els.kpiWatchlist.textContent = String(state.watchlists.size);
+        applyFiltersAndRender();
+        renderDetail();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, "watchlists"),
+    );
 
-// ── Stock Loading (Firestore Web SDK when signed in, /api/stocks for visitors) ─
+    const presetQuery = query(collection(db, "screenerPresets"), where("ownerId", "==", user.uid));
+    unsubPresets = onSnapshot(
+      presetQuery,
+      (snap) => {
+        state.presets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        renderUserPresets();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, "screenerPresets"),
+    );
+  });
+}
+
+// ── Stock Loading (Firestore Web SDK when signed in, /api/stocks otherwise) ──
 async function loadStocks() {
   try {
     let loaded = [];
-    if (auth.currentUser) {
+    if (!isLocalSqliteMode() && auth?.currentUser && db) {
       const snap = await getDocs(collection(db, "stocks"));
       if (!snap.empty) {
         const docs = snap.docs
@@ -2031,7 +2081,7 @@ function renderChart(stock) {
   }
 }
 
-// ── Watchlist CRUD (Firestore Web SDK) ───────────────────────────────────────
+// ── Watchlist CRUD (Local SQLite REST or Firestore Web SDK) ──────────────────
 function watchlistDocId(uid, symbol) {
   return `${uid}_${symbol}`;
 }
@@ -2039,6 +2089,33 @@ function watchlistDocId(uid, symbol) {
 async function toggleWatchlist(stock) {
   const user = await ensureSignedIn();
   if (!user) return;
+  if (isLocalSqliteMode()) {
+    try {
+      if (state.watchlists.has(stock.symbol)) {
+        const resp = await fetch(`/api/local/watchlists/${encodeURIComponent(stock.symbol)}`, { method: "DELETE" });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        showBanner(`Removed ${stock.symbol} ${stock.name} from your watchlist.`);
+      } else {
+        const now = new Date().toISOString();
+        const resp = await fetch(`/api/local/watchlists/${encodeURIComponent(stock.symbol)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            stockName: stock.name || stock.symbol,
+            thesis: "",
+            createdAt: now,
+          }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        showBanner(`Added ${stock.symbol} ${stock.name} to your watchlist.`);
+      }
+      await loadLocalUserData();
+    } catch (err) {
+      showBanner(`Watchlist update failed: ${err?.message || err}`, "error");
+    }
+    return;
+  }
+
   const docId = watchlistDocId(user.uid, stock.symbol);
   const ref = doc(db, "watchlists", docId);
   try {
@@ -2069,7 +2146,6 @@ els.thesisForm.addEventListener("submit", async (e) => {
   const user = await ensureSignedIn();
   if (!user) return;
 
-  const docId = watchlistDocId(user.uid, stock.symbol);
   const existing = state.watchlists.get(stock.symbol);
   const rawTarget = els.thesisTargetPrice.value.trim();
   const targetPrice = rawTarget ? Number(rawTarget) : null;
@@ -2088,6 +2164,23 @@ els.thesisForm.addEventListener("submit", async (e) => {
     payload.targetPrice = targetPrice;
   }
 
+  if (isLocalSqliteMode()) {
+    try {
+      const resp = await fetch(`/api/local/watchlists/${encodeURIComponent(stock.symbol)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      await loadLocalUserData();
+      showBanner(`Saved watchlist note for ${stock.symbol} ${stock.name}.`);
+    } catch (err) {
+      showBanner(`Failed to save watchlist note: ${err?.message || err}`, "error");
+    }
+    return;
+  }
+
+  const docId = watchlistDocId(user.uid, stock.symbol);
   try {
     await setDoc(doc(db, "watchlists", docId), payload);
     showBanner(`Saved watchlist note for ${stock.symbol} ${stock.name}.`);
@@ -2099,6 +2192,18 @@ els.thesisForm.addEventListener("submit", async (e) => {
 els.removeWatchlistBtn.addEventListener("click", async () => {
   const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
   if (!stock || !state.user) return;
+  if (isLocalSqliteMode()) {
+    try {
+      const resp = await fetch(`/api/local/watchlists/${encodeURIComponent(stock.symbol)}`, { method: "DELETE" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      await loadLocalUserData();
+      showBanner(`Removed ${stock.symbol} from your watchlist.`);
+    } catch (err) {
+      showBanner(`Failed to remove watchlist item: ${err?.message || err}`, "error");
+    }
+    return;
+  }
+
   const docId = watchlistDocId(state.user.uid, stock.symbol);
   try {
     await deleteDoc(doc(db, "watchlists", docId));
@@ -2108,7 +2213,7 @@ els.removeWatchlistBtn.addEventListener("click", async () => {
   }
 });
 
-// ── Screener Presets CRUD (Firestore Web SDK) ────────────────────────────────
+// ── Screener Presets CRUD (Local SQLite REST or Firestore Web SDK) ───────────
 function renderUserPresets() {
   els.userPresetsList.innerHTML = "";
   for (const p of state.presets) {
@@ -2124,6 +2229,16 @@ function renderUserPresets() {
     del.title = "Delete preset";
     del.addEventListener("click", async (e) => {
       e.stopPropagation();
+      if (isLocalSqliteMode()) {
+        try {
+          const resp = await fetch(`/api/local/presets/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          await loadLocalUserData();
+        } catch (err) {
+          showBanner(`Failed to delete preset: ${err?.message || err}`, "error");
+        }
+        return;
+      }
       try {
         await deleteDoc(doc(db, "screenerPresets", p.id));
       } catch (err) {
@@ -2147,8 +2262,6 @@ els.savePresetForm.addEventListener("submit", async (e) => {
 
   const f = getCurrentFilters();
   const now = new Date().toISOString();
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "preset";
-  const docId = `${user.uid}_${slug}_${Date.now().toString(36)}`;
   const payload = {
     ownerId: user.uid,
     name,
@@ -2160,6 +2273,25 @@ els.savePresetForm.addEventListener("submit", async (e) => {
     if (f[key] !== null) payload[key] = f[key];
   }
 
+  if (isLocalSqliteMode()) {
+    try {
+      const resp = await fetch("/api/local/presets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      els.presetNameInput.value = "";
+      await loadLocalUserData();
+      showBanner(`Saved preset "${name}".`);
+    } catch (err) {
+      showBanner(`Failed to save preset: ${err?.message || err}`, "error");
+    }
+    return;
+  }
+
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "preset";
+  const docId = `${user.uid}_${slug}_${Date.now().toString(36)}`;
   try {
     await setDoc(doc(db, "screenerPresets", docId), payload);
     els.presetNameInput.value = "";
@@ -2169,7 +2301,7 @@ els.savePresetForm.addEventListener("submit", async (e) => {
   }
 });
 
-// ── Live Market Sync Actions (Authenticated Backend API) ─────────────────────
+// ── Live Market Sync Actions (Backend API) ───────────────────────────────────
 async function triggerSync(body, buttonEl) {
   const user = await ensureSignedIn();
   if (!user) return;
@@ -2177,13 +2309,14 @@ async function triggerSync(body, buttonEl) {
   buttonEl.disabled = true;
   buttonEl.textContent = "Syncing...";
   try {
-    const idToken = await user.getIdToken();
+    const headers = { "Content-Type": "application/json" };
+    if (!isLocalSqliteMode()) {
+      const idToken = await user.getIdToken();
+      headers.Authorization = `Bearer ${idToken}`;
+    }
     const resp = await fetch("/api/sync", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${idToken}`,
-      },
+      headers,
       body: JSON.stringify(body),
     });
     const json = await resp.json();
@@ -2503,7 +2636,32 @@ els.colorToggleBtn.addEventListener("click", () => {
 els.detailChartCanvas.addEventListener("mouseleave", hideLegendTip);
 
 // Boot
-syncOptionalChartTabs();
-setSidebarExpanded(false);
-renderAuthArea();
-loadStocks();
+async function initApp() {
+  syncOptionalChartTabs();
+  setSidebarExpanded(false);
+
+  try {
+    const resp = await fetch("/api/config");
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const cfg = await resp.json();
+    state.storageMode = cfg.storageMode === "sqlite" ? "sqlite" : "firestore";
+
+    if (state.storageMode === "sqlite") {
+      state.user = { uid: "local", displayName: "Local SQLite" };
+      renderAuthArea();
+      await Promise.all([loadLocalUserData(), loadStocks()]);
+      return;
+    }
+
+    if (cfg.firebaseConfig) {
+      initFirebaseBackend(cfg.firebaseConfig);
+    }
+  } catch (err) {
+    console.error("Failed to load /api/config:", err);
+  }
+
+  renderAuthArea();
+  await loadStocks();
+}
+
+initApp();
