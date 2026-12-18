@@ -222,6 +222,7 @@
                 <h2 id="detailSymbol">—</h2>
                 <span id="detailName" class="detail-name">—</span>
                 <span id="detailMeta" class="badge">—</span>
+                <button id="syncCurrentBtn" type="button" class="btn btn-secondary btn-sm detail-sync-btn" title="Sync latest live daily price, valuation, DuPont &amp; financials for this stock">↻ Sync</button>
               </div>
               <p id="detailTradeDate" class="muted-text">—</p>
             </div>
@@ -247,21 +248,8 @@
                   <button type="button" class="tab" data-chart="capital" title="Paid-in Capital Formation: SPO, Cap. Earnings, Cap. Reserve &amp; Others">Capital Structure</button>
                   <button type="button" class="tab" data-chart="strategy" title="Investment Strategy: External Shareholder ROE &amp; Expected Buy/Sell Price Range">Expected Price</button>
                   <button type="button" class="tab" data-chart="daily">Daily Price</button>
-                  <button type="button" class="tab hidden" data-chart="margins" data-optional-chart="margins">Margins</button>
-                  <button type="button" class="tab hidden" data-chart="dividends" data-optional-chart="dividends">Dividends</button>
-                  <div id="chartMoreWrap" class="chart-more-wrap">
-                    <button id="chartMoreBtn" type="button" class="tab tab-more" aria-expanded="false" aria-haspopup="true" title="Show or hide optional charts (Margins, Dividends)">+ More ▾</button>
-                    <div id="chartMoreMenu" class="chart-more-menu hidden" role="menu">
-                      <label class="chart-more-item">
-                        <input type="checkbox" data-toggle-chart="margins" />
-                        <span>Margins</span>
-                      </label>
-                      <label class="chart-more-item">
-                        <input type="checkbox" data-toggle-chart="dividends" />
-                        <span>Dividends</span>
-                      </label>
-                    </div>
-                  </div>
+                  <button type="button" class="tab tab-muted" data-chart="margins">Margins</button>
+                  <button type="button" class="tab tab-muted" data-chart="dividends">Dividends</button>
                 </div>
                 <div id="dupontControls" class="dupont-controls hidden">
                   <div id="dupontFormula" class="dupont-formula">—</div>
@@ -342,7 +330,6 @@
                 </div>
                 <div class="thesis-actions">
                   <button id="saveThesisBtn" type="submit" class="btn btn-primary">Save to Watchlist</button>
-                  <button id="syncCurrentBtn" type="button" class="btn btn-secondary">Sync Live Data</button>
                 </div>
               </form>
             </div>

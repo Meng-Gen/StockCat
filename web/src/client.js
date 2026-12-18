@@ -65,39 +65,12 @@ function handleFirestoreError(error, operationType, path) {
 }
 
 // ── App State ────────────────────────────────────────────────────────────────
-const OPTIONAL_CHART_IDS = ["margins", "dividends"];
-const OPTIONAL_CHARTS_STORAGE_KEY = "stockcat.optionalCharts";
-
-function loadOptionalCharts() {
-  try {
-    const raw = window.localStorage.getItem(OPTIONAL_CHARTS_STORAGE_KEY);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((id) => OPTIONAL_CHART_IDS.includes(id)));
-  } catch {
-    return new Set();
-  }
-}
-
-function saveOptionalCharts() {
-  try {
-    window.localStorage.setItem(
-      OPTIONAL_CHARTS_STORAGE_KEY,
-      JSON.stringify([...state.optionalCharts]),
-    );
-  } catch {
-    // Ignore storage quota or private-mode restrictions
-  }
-}
-
 const state = {
   storageMode: "firestore",
   stocks: [],
   filtered: [],
   selectedSymbol: null,
   activeChart: "dupont",
-  optionalCharts: loadOptionalCharts(),
   dupontPeriod: "quarterly",
   revenueMode: "ma",
   capitalMode: "pct",
@@ -190,9 +163,6 @@ const els = {
   tileOpm: document.getElementById("tileOpm"),
   tileDebt: document.getElementById("tileDebt"),
   tileDiv: document.getElementById("tileDiv"),
-  chartMoreWrap: document.getElementById("chartMoreWrap"),
-  chartMoreBtn: document.getElementById("chartMoreBtn"),
-  chartMoreMenu: document.getElementById("chartMoreMenu"),
   dupontControls: document.getElementById("dupontControls"),
   dupontFormula: document.getElementById("dupontFormula"),
   dupontPeriodToggle: document.getElementById("dupontPeriodToggle"),
@@ -1189,7 +1159,7 @@ function scheduleAutoHydrate(stock) {
   if (!stock || stock.fundamentalsLive || hydratingSymbols.has(stock.symbol) || attemptedHydrate.has(stock.symbol)) {
     if (els.syncCurrentBtn && !hydratingSymbols.has(state.selectedSymbol)) {
       els.syncCurrentBtn.disabled = false;
-      els.syncCurrentBtn.textContent = "Sync Live Data";
+      els.syncCurrentBtn.textContent = "↻ Sync";
     }
     return;
   }
@@ -1203,7 +1173,7 @@ function scheduleAutoHydrate(stock) {
     attemptedHydrate.add(targetSymbol);
     if (els.syncCurrentBtn && state.selectedSymbol === targetSymbol) {
       els.syncCurrentBtn.disabled = true;
-      els.syncCurrentBtn.textContent = "Loading live financials...";
+      els.syncCurrentBtn.textContent = "Syncing...";
     }
     try {
       const resp = await fetch(`/api/stocks/${encodeURIComponent(targetSymbol)}/hydrate`, {
@@ -1227,7 +1197,7 @@ function scheduleAutoHydrate(stock) {
       hydratingSymbols.delete(targetSymbol);
       if (els.syncCurrentBtn && state.selectedSymbol === targetSymbol) {
         els.syncCurrentBtn.disabled = false;
-        els.syncCurrentBtn.textContent = "Sync Live Data";
+        els.syncCurrentBtn.textContent = "↻ Sync";
       }
     }
   }, 350);
@@ -3046,67 +3016,11 @@ function setActiveChartTab(chartId) {
   if (stock) renderChart(stock);
 }
 
-function setChartMoreOpen(open) {
-  if (!els.chartMoreMenu || !els.chartMoreBtn) return;
-  const isOpen = Boolean(open);
-  els.chartMoreMenu.classList.toggle("hidden", !isOpen);
-  els.chartMoreBtn.setAttribute("aria-expanded", String(isOpen));
-}
-
-function syncOptionalChartTabs() {
-  document.querySelectorAll(".chart-tabs .tab[data-optional-chart]").forEach((tab) => {
-    const id = tab.dataset.optionalChart;
-    tab.classList.toggle("hidden", !state.optionalCharts.has(id));
-  });
-  if (els.chartMoreMenu) {
-    els.chartMoreMenu.querySelectorAll("input[data-toggle-chart]").forEach((cb) => {
-      cb.checked = state.optionalCharts.has(cb.dataset.toggleChart);
-    });
-  }
-  if (els.chartMoreBtn) {
-    const count = state.optionalCharts.size;
-    els.chartMoreBtn.textContent = count > 0 ? `+ More (${count}) ▾` : "+ More ▾";
-    els.chartMoreBtn.classList.toggle("has-selected", count > 0);
-  }
-  if (OPTIONAL_CHART_IDS.includes(state.activeChart) && !state.optionalCharts.has(state.activeChart)) {
-    setActiveChartTab("dupont");
-  }
-}
-
 document.querySelectorAll(".chart-tabs .tab[data-chart]").forEach((tab) => {
   tab.addEventListener("click", () => {
     setActiveChartTab(tab.dataset.chart);
   });
 });
-
-if (els.chartMoreBtn && els.chartMoreMenu) {
-  els.chartMoreBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    setChartMoreOpen(els.chartMoreMenu.classList.contains("hidden"));
-  });
-
-  els.chartMoreMenu.addEventListener("click", (e) => {
-    e.stopPropagation();
-  });
-
-  els.chartMoreMenu.querySelectorAll("input[data-toggle-chart]").forEach((cb) => {
-    cb.addEventListener("change", () => {
-      const id = cb.dataset.toggleChart;
-      if (cb.checked) {
-        state.optionalCharts.add(id);
-        saveOptionalCharts();
-        syncOptionalChartTabs();
-        setActiveChartTab(id);
-      } else {
-        state.optionalCharts.delete(id);
-        saveOptionalCharts();
-        syncOptionalChartTabs();
-      }
-    });
-  });
-
-  document.addEventListener("click", () => setChartMoreOpen(false));
-}
 
 document.querySelectorAll("#dupontPeriodToggle .period-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -3237,8 +3151,6 @@ document.addEventListener("keydown", (e) => {
       setFilterPopoverOpen(false);
     } else if (els.savePresetForm && !els.savePresetForm.classList.contains("hidden")) {
       setSavePresetOpen(false);
-    } else if (els.chartMoreMenu && !els.chartMoreMenu.classList.contains("hidden")) {
-      setChartMoreOpen(false);
     } else if (state.sidebarExpanded) {
       setSidebarExpanded(false);
     } else if (isEditableTarget(document.activeElement)) {
@@ -3282,7 +3194,6 @@ els.detailChartCanvas.addEventListener("mouseleave", hideLegendTip);
 
 // Boot
 async function initApp() {
-  syncOptionalChartTabs();
   setSidebarExpanded(false);
 
   try {
