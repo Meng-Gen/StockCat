@@ -1148,6 +1148,63 @@ function renderDetail() {
   els.removeWatchlistBtn.classList.toggle("hidden", !saved);
 
   renderChart(stock);
+  scheduleAutoHydrate(stock);
+}
+
+let hydrateTimer = null;
+const hydratingSymbols = new Set();
+const attemptedHydrate = new Set();
+
+function scheduleAutoHydrate(stock) {
+  if (hydrateTimer) {
+    clearTimeout(hydrateTimer);
+    hydrateTimer = null;
+  }
+  if (!stock || stock.fundamentalsLive || hydratingSymbols.has(stock.symbol) || attemptedHydrate.has(stock.symbol)) {
+    if (els.syncCurrentBtn && !hydratingSymbols.has(state.selectedSymbol)) {
+      els.syncCurrentBtn.disabled = false;
+      els.syncCurrentBtn.textContent = "Sync Live Data";
+    }
+    return;
+  }
+
+  const targetSymbol = stock.symbol;
+  hydrateTimer = setTimeout(async () => {
+    if (state.selectedSymbol !== targetSymbol) return;
+    if (hydratingSymbols.has(targetSymbol) || attemptedHydrate.has(targetSymbol)) return;
+
+    hydratingSymbols.add(targetSymbol);
+    attemptedHydrate.add(targetSymbol);
+    if (els.syncCurrentBtn && state.selectedSymbol === targetSymbol) {
+      els.syncCurrentBtn.disabled = true;
+      els.syncCurrentBtn.textContent = "Loading live financials...";
+    }
+    try {
+      const resp = await fetch(`/api/stocks/${encodeURIComponent(targetSymbol)}/hydrate`, {
+        method: "POST",
+      });
+      if (!resp.ok) return;
+      const json = await resp.json();
+      if (json?.stock) {
+        const idx = state.stocks.findIndex((s) => s.symbol === json.stock.symbol);
+        if (idx >= 0) {
+          state.stocks[idx] = json.stock;
+        }
+        applyFiltersAndRender();
+        if (state.selectedSymbol === json.stock.symbol) {
+          renderDetail();
+        }
+      }
+    } catch (err) {
+      console.warn(`Auto-hydrate skipped for ${targetSymbol}:`, err);
+    } finally {
+      hydratingSymbols.delete(targetSymbol);
+      if (els.syncCurrentBtn && state.selectedSymbol === targetSymbol) {
+        els.syncCurrentBtn.disabled = false;
+        els.syncCurrentBtn.textContent = "Sync Live Data";
+      }
+    }
+  }, 350);
 }
 
 function makeGuidesPlugin(guides = []) {
@@ -2759,6 +2816,13 @@ async function triggerSync(body, buttonEl) {
     if (json.stock) {
       state.selectedSymbol = json.stock.symbol;
       showBanner(`Synced live daily price, valuation & fundamentals for ${json.stock.symbol} ${json.stock.name}.`);
+    } else if (Array.isArray(json.stocks)) {
+      if (json.stocks.length) state.selectedSymbol = json.stocks[0].symbol;
+      const syms = json.stocks.map((s) => s.symbol).join(", ");
+      const failNote = json.failed?.length
+        ? ` (failed: ${json.failed.map((f) => f.symbol).join(", ")})`
+        : "";
+      showBanner(`Synced ${json.stocks.length} stocks: ${syms}${failNote}.`);
     } else {
       showBanner(`Refreshed ${json.updatedCount ?? 0} tracked stocks with latest TWSE/TPEx quotes.`);
     }
@@ -2773,12 +2837,22 @@ async function triggerSync(body, buttonEl) {
 
 els.syncForm.addEventListener("submit", (e) => {
   e.preventDefault();
-  const sym = els.syncSymbolInput.value.trim().toUpperCase();
-  if (!/^[A-Za-z0-9]{4,10}$/.test(sym)) {
-    showBanner("Enter a valid TWSE/TPEx stock symbol (e.g. 2330, 3231, 6894).", "error");
+  const raw = els.syncSymbolInput.value.trim();
+  const symbols = [...new Set(raw.split(/[\s,;\u3001]+/).map((s) => s.trim().toUpperCase()).filter(Boolean))];
+  if (!symbols.length) {
+    showBanner("Enter one or more TWSE/TPEx symbols (e.g. 2330, 3034, 6669).", "error");
     return;
   }
-  triggerSync({ symbol: sym }, els.syncBtn);
+  if (symbols.length > 10) {
+    showBanner("Please sync at most 10 symbols per batch.", "error");
+    return;
+  }
+  const invalid = symbols.find((s) => !/^[A-Za-z0-9]{4,10}$/.test(s));
+  if (invalid) {
+    showBanner(`Invalid TWSE/TPEx stock symbol "${invalid}" (expected 4-10 letters/digits).`, "error");
+    return;
+  }
+  triggerSync(symbols.length === 1 ? { symbol: symbols[0] } : { symbols }, els.syncBtn);
   els.syncSymbolInput.value = "";
 });
 

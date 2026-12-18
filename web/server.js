@@ -65,19 +65,23 @@ if (USE_SQLITE) {
     },
     async setStocksBatch(stocks) {
       if (!stocks.length) return;
-      const batch = db.batch();
-      for (const stock of stocks) {
-        batch.set(db.collection("stocks").doc(stock.symbol), stock);
+      for (let i = 0; i < stocks.length; i += 400) {
+        const batch = db.batch();
+        for (const stock of stocks.slice(i, i + 400)) {
+          batch.set(db.collection("stocks").doc(stock.symbol), stock);
+        }
+        await batch.commit();
       }
-      await batch.commit();
     },
     async mergeStocksBatch(items) {
       if (!items.length) return;
-      const batch = db.batch();
-      for (const { symbol, patch } of items) {
-        batch.set(db.collection("stocks").doc(symbol), patch, { merge: true });
+      for (let i = 0; i < items.length; i += 400) {
+        const batch = db.batch();
+        for (const { symbol, patch } of items.slice(i, i + 400)) {
+          batch.set(db.collection("stocks").doc(symbol), patch, { merge: true });
+        }
+        await batch.commit();
       }
-      await batch.commit();
     },
   };
 }
@@ -849,6 +853,8 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     expectedPriceRange: liveExpectedPriceRange
       || (existingDoc?.expectedPriceRange?.yearly?.length ? existingDoc.expectedPriceRange : fallbackExtended.expectedPriceRange),
     annualDividends: annualDividends.length ? annualDividends : (existingDoc?.annualDividends || []),
+    dailyPricesLive: dailyPrices.length > 0 || Boolean(existingDoc?.dailyPricesLive),
+    fundamentalsLive: true,
     source: "live",
     updatedAt: new Date().toISOString(),
   };
@@ -994,7 +1000,87 @@ async function requireVerifiedUser(req, res, next) {
   }
 }
 
-// ── Seed-Once Helper ────────────────────────────────────────────────────────
+// ── Seed-Once & Daily-Price Backfill Helpers ────────────────────────────────
+
+async function fetchLiveDailyBars(symbol, startDaily) {
+  const raw = await fetchFinMindDataset("TaiwanStockPrice", symbol, startDaily);
+  return raw
+    .map((r) => ({
+      tradeDate: String(r.date || "").slice(0, 10),
+      open: parseNum(r.open) ?? 0,
+      high: parseNum(r.max) ?? 0,
+      low: parseNum(r.min) ?? 0,
+      close: parseNum(r.close) ?? 0,
+      volume: parseNum(r.Trading_Volume) ?? 0,
+      spread: Number((parseNum(r.spread) ?? 0).toFixed(2)),
+    }))
+    .filter((b) => b.tradeDate && b.close > 0)
+    .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))
+    .slice(-250)
+    .map((b) => ({
+      ...b,
+      open: b.open > 0 ? b.open : b.close,
+      high: b.high > 0 ? b.high : b.close,
+      low: b.low > 0 ? b.low : b.close,
+    }));
+}
+
+async function backfillDailyPricesFromFinMind(stocks) {
+  const markAlreadyLive = [];
+  const needFetch = [];
+  for (const s of stocks) {
+    if (s.dailyPricesLive) continue;
+    if (Array.isArray(s.dailyPrices) && s.dailyPrices.length >= 200) {
+      markAlreadyLive.push({ symbol: s.symbol, patch: { dailyPricesLive: true } });
+    } else {
+      needFetch.push(s);
+    }
+  }
+  if (markAlreadyLive.length) {
+    await stockStore.mergeStocksBatch(markAlreadyLive);
+  }
+  if (!needFetch.length) return 0;
+
+  const startDaily = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
+  const nowIso = new Date().toISOString();
+  let updated = 0;
+
+  for (let i = 0; i < needFetch.length; i += 6) {
+    const chunk = needFetch.slice(i, i + 6);
+    const settled = await Promise.allSettled(
+      chunk.map(async (s) => {
+        const bars = await fetchLiveDailyBars(s.symbol, startDaily);
+        if (!bars.length) return null;
+        const lastBar = bars[bars.length - 1];
+        const prev1m = bars[Math.max(0, bars.length - 22)];
+        const prev3m = bars[Math.max(0, bars.length - 64)];
+        return {
+          symbol: s.symbol,
+          patch: {
+            dailyPrices: bars,
+            dailyPricesLive: true,
+            latestTradeDate: lastBar.tradeDate,
+            closePrice: lastBar.close,
+            spread: lastBar.spread,
+            high52w: Math.max(...bars.map((b) => b.high)),
+            low52w: Math.min(...bars.map((b) => b.low)),
+            return1mPct: pctChange(lastBar.close, prev1m?.close ?? null),
+            return3mPct: pctChange(lastBar.close, prev3m?.close ?? null),
+            updatedAt: nowIso,
+          },
+        };
+      }),
+    );
+    const batchUpdates = settled
+      .filter((r) => r.status === "fulfilled" && r.value)
+      .map((r) => r.value);
+    if (batchUpdates.length) {
+      await stockStore.mergeStocksBatch(batchUpdates);
+      updated += batchUpdates.length;
+    }
+  }
+  return updated;
+}
 
 let seedPromise = null;
 async function ensureStocksSeeded() {
@@ -1015,57 +1101,11 @@ async function ensureStocksSeeded() {
           );
         }
 
-        const missingDailyDocs = existing.filter((d) => !d.dailyPrices?.length);
-        const liveDailyBySym = new Map();
-        if (missingDailyDocs.length) {
-          const startDaily = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
-          await Promise.allSettled(
-            missingDailyDocs.map(async (d) => {
-              const sym = d.symbol;
-              const raw = await fetchFinMindDataset("TaiwanStockPrice", sym, startDaily);
-              const bars = raw
-                .map((r) => ({
-                  tradeDate: String(r.date || "").slice(0, 10),
-                  open: parseNum(r.open) ?? 0,
-                  high: parseNum(r.max) ?? 0,
-                  low: parseNum(r.min) ?? 0,
-                  close: parseNum(r.close) ?? 0,
-                  volume: parseNum(r.Trading_Volume) ?? 0,
-                  spread: Number((parseNum(r.spread) ?? 0).toFixed(2)),
-                }))
-                .filter((b) => b.tradeDate && b.close > 0)
-                .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))
-                .slice(-250)
-                .map((b) => ({
-                  ...b,
-                  open: b.open > 0 ? b.open : b.close,
-                  high: b.high > 0 ? b.high : b.close,
-                  low: b.low > 0 ? b.low : b.close,
-                }));
-              if (bars.length) liveDailyBySym.set(sym, bars);
-            }),
-          );
-        }
-
         const toBackfill = [];
         for (const data of existing) {
           const patch = {};
           if (!data.dupont || (!data.dupont.quarterly?.length && !data.dupont.yearly?.length)) {
             patch.dupont = buildDupontFromMetrics(data.netMarginPct, data.roePct, data.debtRatioPct);
-          }
-          if (!data.dailyPrices?.length) {
-            const liveBars = liveDailyBySym.get(data.symbol);
-            if (liveBars?.length) {
-              patch.dailyPrices = liveBars;
-              const lastBar = liveBars[liveBars.length - 1];
-              patch.latestTradeDate = lastBar.tradeDate;
-              patch.closePrice = lastBar.close;
-              patch.spread = lastBar.spread;
-              patch.high52w = Math.max(...liveBars.map((b) => b.high));
-              patch.low52w = Math.min(...liveBars.map((b) => b.low));
-            } else {
-              patch.dailyPrices = buildDailySeries(data.closePrice, data.low52w, data.high52w);
-            }
           }
           const needsExtended =
             !data.financialStructure?.length ||
@@ -1109,15 +1149,40 @@ async function ensureStocksSeeded() {
         if (toBackfill.length) {
           await stockStore.mergeStocksBatch(toBackfill);
         }
+
+        const existingSyms = new Set(existing.map((s) => s.symbol));
+        const missingSeeds = getSeedStocks().filter((s) => !existingSyms.has(s.symbol));
+        if (missingSeeds.length) {
+          await stockStore.setStocksBatch(missingSeeds);
+          try {
+            await refreshTrackedFromOpenApi(missingSeeds);
+          } catch (_err) {
+            // Baseline universe entries are already persisted
+          }
+        }
+
+        const allStocks = await stockStore.getAllStocks();
+        try {
+          await backfillDailyPricesFromFinMind(allStocks);
+        } catch (_err) {
+          // Non-fatal: baseline daily series remains available
+        }
         return;
       }
+
       const seeds = getSeedStocks();
       await stockStore.setStocksBatch(seeds);
-      // Best-effort live price/valuation overlay from TWSE/TPEx OpenAPI
+      // Best-effort live price/valuation overlay from TWSE/TPEx OpenAPI + 250-day FinMind daily history
       try {
         await refreshTrackedFromOpenApi(seeds);
       } catch (_err) {
         // Baseline seed is already persisted
+      }
+      try {
+        const freshStocks = await stockStore.getAllStocks();
+        await backfillDailyPricesFromFinMind(freshStocks);
+      } catch (_err) {
+        // Non-fatal: baseline daily series remains available
       }
     })().catch((err) => {
       seedPromise = null;
@@ -1151,10 +1216,62 @@ app.get("/api/stocks", async (_req, res) => {
   }
 });
 
+// Idempotent, rate-limited on-demand live fundamentals hydration for tracked universe stocks
+const hydrateInFlight = new Map();
+const hydrateTimestamps = [];
+const MAX_HYDRATES_PER_HOUR = 45;
+
+app.post("/api/stocks/:symbol/hydrate", async (req, res) => {
+  try {
+    await ensureStocksSeeded();
+    const cleanSymbol = String(req.params.symbol || "").trim().toUpperCase();
+    if (!/^[A-Za-z0-9]{4,10}$/.test(cleanSymbol)) {
+      return res.status(400).json({ error: "Invalid stock symbol." });
+    }
+    const existing = await stockStore.getStock(cleanSymbol);
+    if (!existing) {
+      return res.status(404).json({ error: "Symbol is not in the tracked universe." });
+    }
+    if (existing.fundamentalsLive) {
+      return res.json({ stock: existing, hydrated: false });
+    }
+
+    if (hydrateInFlight.has(cleanSymbol)) {
+      const stock = await hydrateInFlight.get(cleanSymbol);
+      return res.json({ stock, hydrated: true });
+    }
+
+    const cutoff = Date.now() - 3600 * 1000;
+    while (hydrateTimestamps.length && hydrateTimestamps[0] < cutoff) {
+      hydrateTimestamps.shift();
+    }
+    if (hydrateTimestamps.length >= MAX_HYDRATES_PER_HOUR) {
+      return res.status(429).json({ error: "Hourly auto-hydration limit reached. Try again later or use Sync.", stock: existing, hydrated: false });
+    }
+    hydrateTimestamps.push(Date.now());
+
+    const job = (async () => {
+      const synced = await syncSingleSymbolFromLive(cleanSymbol, existing);
+      await stockStore.setStock(synced);
+      return synced;
+    })();
+    hydrateInFlight.set(cleanSymbol, job);
+    try {
+      const synced = await job;
+      return res.json({ stock: synced, hydrated: true });
+    } finally {
+      hydrateInFlight.delete(cleanSymbol);
+    }
+  } catch (err) {
+    console.error("POST /api/stocks/:symbol/hydrate failed:", err);
+    return res.status(502).json({ error: err instanceof Error ? err.message : "Auto-hydration failed." });
+  }
+});
+
 app.post("/api/sync", requireVerifiedUser, async (req, res) => {
   try {
     await ensureStocksSeeded();
-    const { symbol, mode } = req.body || {};
+    const { symbol, symbols, mode } = req.body || {};
 
     if (mode === "market") {
       const existing = await stockStore.getAllStocks();
@@ -1162,15 +1279,47 @@ app.post("/api/sync", requireVerifiedUser, async (req, res) => {
       return res.json({ updatedCount, mode: "market" });
     }
 
-    const cleanSymbol = String(symbol || "").trim().toUpperCase();
-    if (!/^[A-Za-z0-9]{4,10}$/.test(cleanSymbol)) {
-      return res.status(400).json({ error: "Please enter a valid Taiwan stock symbol (e.g. 2330 or 6894)." });
+    const rawList = Array.isArray(symbols)
+      ? symbols
+      : String(symbol || "")
+          .split(/[\s,;、]+/)
+          .filter(Boolean);
+    const uniqueSymbols = [...new Set(rawList.map((s) => String(s || "").trim().toUpperCase()).filter(Boolean))];
+    if (!uniqueSymbols.length) {
+      return res.status(400).json({ error: "Please enter one or more valid Taiwan stock symbols (e.g. 2330, 3034, 6669)." });
+    }
+    if (uniqueSymbols.length > 10) {
+      return res.status(400).json({ error: "Please sync at most 10 symbols per batch to avoid upstream rate limits." });
+    }
+    const invalid = uniqueSymbols.find((s) => !/^[A-Za-z0-9]{4,10}$/.test(s));
+    if (invalid) {
+      return res.status(400).json({ error: `Invalid Taiwan stock symbol "${invalid}" (expected 4-10 letters/digits, e.g. 2330 or 6894).` });
     }
 
-    const existing = await stockStore.getStock(cleanSymbol);
-    const synced = await syncSingleSymbolFromLive(cleanSymbol, existing);
-    await stockStore.setStock(synced);
-    return res.json({ stock: synced });
+    if (uniqueSymbols.length === 1) {
+      const cleanSymbol = uniqueSymbols[0];
+      const existing = await stockStore.getStock(cleanSymbol);
+      const synced = await syncSingleSymbolFromLive(cleanSymbol, existing);
+      await stockStore.setStock(synced);
+      return res.json({ stock: synced });
+    }
+
+    const syncedStocks = [];
+    const failed = [];
+    for (const sym of uniqueSymbols) {
+      try {
+        const existing = await stockStore.getStock(sym);
+        const synced = await syncSingleSymbolFromLive(sym, existing);
+        await stockStore.setStock(synced);
+        syncedStocks.push(synced);
+      } catch (err) {
+        failed.push({ symbol: sym, error: err instanceof Error ? err.message : "Sync failed" });
+      }
+    }
+    if (!syncedStocks.length) {
+      return res.status(502).json({ error: failed[0]?.error || "Batch live market sync failed.", failed });
+    }
+    return res.json({ stocks: syncedStocks, failed, syncedCount: syncedStocks.length });
   } catch (err) {
     console.error("POST /api/sync failed:", err);
     res.status(502).json({ error: err instanceof Error ? err.message : "Live market sync failed." });
