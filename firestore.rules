@@ -1,0 +1,101 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection stocks/{symbol} (ID: 4-10 alphanumeric ticker) -> server-managed catalog of Taiwan stock fundamentals, weekly OHLCV history, and weekly valuation multiples (read-only from client; written exclusively by backend Admin SDK).
+// - Collection watchlists/{itemId} (ID: "{uid}_{symbol}") -> fields: ownerId: string (required, immutable, <= 128), symbol: string (required, immutable, 4-10 alphanumeric), stockName: string (required, 1..80), targetPrice: number (optional, > 0), thesis: string (required, <= 500), createdAt: string (required, immutable, <= 40), updatedAt: string (required, <= 40).
+// - Collection screenerPresets/{presetId} (ID: "{uid}_{slug}_{ts}") -> fields: ownerId: string (required, immutable, <= 128), name: string (required, 1..60), market: string (required, in ['all', '上市', '上櫃']), maxPe: number (optional, >= 0, <= 10000), maxPb: number (optional, >= 0, <= 1000), minYield: number (optional, >= 0, <= 100), minRoe: number (optional, >= -500, <= 500), minRevYoy: number (optional, >= -100, <= 10000), maxDebt: number (optional, >= 0, <= 100), createdAt: string (required, immutable, <= 40), updatedAt: string (required, <= 40).
+//
+// Access Matrix:
+// - Collection stocks -> get/list: any signed-in user; create/update/delete: server Admin SDK only (denied from client).
+// - Collection watchlists -> get/list: owner (resource.data.ownerId == request.auth.uid); create: owner (request.resource.data.ownerId == request.auth.uid); update: owner (immutable: ownerId, symbol, createdAt; mutable: stockName, targetPrice, thesis, updatedAt); delete: owner.
+// - Collection screenerPresets -> get/list: owner (resource.data.ownerId == request.auth.uid); create: owner (request.resource.data.ownerId == request.auth.uid); update: owner (immutable: ownerId, createdAt; mutable: name, market, maxPe, maxPb, minYield, minRoe, minRevYoy, maxDebt, updatedAt); delete: owner.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidIsoTimestamp(val) {
+      return val is string && val.size() >= 10 && val.size() <= 40;
+    }
+
+    function isValidTicker(val) {
+      return val is string && val.size() >= 4 && val.size() <= 10 && val.matches("^[A-Za-z0-9]+$");
+    }
+
+    function isValidWatchlistItem(data) {
+      return hasRequiredFields(data, ['ownerId', 'symbol', 'stockName', 'thesis', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['ownerId', 'symbol', 'stockName', 'targetPrice', 'thesis', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && isValidTicker(data.symbol)
+        && data.stockName is string && data.stockName.size() >= 1 && data.stockName.size() <= 80
+        && data.thesis is string && data.thesis.size() <= 500
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt)
+        && (!('targetPrice' in data) || (data.targetPrice is number && data.targetPrice > 0 && data.targetPrice <= 1000000));
+    }
+
+    function isValidScreenerPreset(data) {
+      return hasRequiredFields(data, ['ownerId', 'name', 'market', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(data, ['ownerId', 'name', 'market', 'maxPe', 'maxPb', 'minYield', 'minRoe', 'minRevYoy', 'maxDebt', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.market is string && data.market in ['all', '上市', '上櫃']
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt)
+        && (!('maxPe' in data) || (data.maxPe is number && data.maxPe >= 0 && data.maxPe <= 10000))
+        && (!('maxPb' in data) || (data.maxPb is number && data.maxPb >= 0 && data.maxPb <= 1000))
+        && (!('minYield' in data) || (data.minYield is number && data.minYield >= 0 && data.minYield <= 100))
+        && (!('minRoe' in data) || (data.minRoe is number && data.minRoe >= -500 && data.minRoe <= 500))
+        && (!('minRevYoy' in data) || (data.minRevYoy is number && data.minRevYoy >= -100 && data.minRevYoy <= 10000))
+        && (!('maxDebt' in data) || (data.maxDebt is number && data.maxDebt >= 0 && data.maxDebt <= 100));
+    }
+
+    match /stocks/{symbol} {
+      allow get, list: if isAuthenticated();
+      allow create, update, delete: if false;
+    }
+
+    match /watchlists/{itemId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && itemId == request.auth.uid + '_' + request.resource.data.symbol
+        && isValidWatchlistItem(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'symbol', 'createdAt'])
+        && isValidWatchlistItem(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /screenerPresets/{presetId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidScreenerPreset(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidScreenerPreset(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

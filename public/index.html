@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StockCat — Taiwan Stock Screener &amp; Fundamentals</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="palette-tw">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">SC</span>
+        <div>
+          <h1>StockCat</h1>
+          <p class="brand-sub">TWSE &amp; TPEx Screener &amp; Weekly Valuation</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="search-wrap">
+          <input id="searchInput" type="search" placeholder="Search symbol or name (e.g. 2330, 台積電)..." autocomplete="off" />
+        </div>
+
+        <form id="syncForm" class="sync-form" title="Fetch latest weekly price, valuation, revenue &amp; financials for any TWSE/TPEx stock">
+          <input id="syncSymbolInput" type="text" maxlength="10" placeholder="Sync ticker (e.g. 3231)" aria-label="Ticker to sync" />
+          <button id="syncBtn" type="submit" class="btn btn-secondary">Sync</button>
+        </form>
+
+        <button id="refreshMarketBtn" type="button" class="btn btn-ghost" title="Refresh all tracked stocks with latest TWSE/TPEx quotes">
+          Refresh Quotes
+        </button>
+
+        <button id="colorToggleBtn" type="button" class="btn btn-ghost" title="Switch Taiwan (Red Up) / US (Green Up) color convention">
+          TW Colors
+        </button>
+
+        <div id="authArea" class="auth-area">
+          <button id="signInBtn" type="button" class="btn btn-primary">Sign in with Google</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div id="bannerContainer" class="banner-container" role="status" aria-live="polite"></div>
+
+  <main class="container">
+    <!-- KPI Strip -->
+    <section class="kpi-grid" aria-label="Market overview">
+      <div class="kpi-card">
+        <span class="kpi-label">Tracked Stocks</span>
+        <strong id="kpiCount" class="kpi-value">—</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Median P/E</span>
+        <strong id="kpiPe" class="kpi-value">—</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Median Div Yield</span>
+        <strong id="kpiYield" class="kpi-value">—</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Average ROE</span>
+        <strong id="kpiRoe" class="kpi-value">—</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">My Watchlist</span>
+        <strong id="kpiWatchlist" class="kpi-value">0</strong>
+      </div>
+    </section>
+
+    <!-- Screener Filters & Saved Presets -->
+    <section class="panel filters-panel" aria-label="Stock screener filters">
+      <div class="panel-header">
+        <h2>Fundamental &amp; Valuation Screener</h2>
+        <div class="panel-actions">
+          <button id="watchlistOnlyBtn" type="button" class="chip">★ Watchlist Only</button>
+          <button id="resetFiltersBtn" type="button" class="btn btn-ghost btn-sm">Reset</button>
+        </div>
+      </div>
+
+      <div class="filters-grid">
+        <label class="field">
+          <span>Market</span>
+          <select id="filterMarket">
+            <option value="all">All (TWSE + TPEx)</option>
+            <option value="上市">TWSE (上市)</option>
+            <option value="上櫃">TPEx (上櫃)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Max P/E</span>
+          <input id="filterMaxPe" type="number" step="0.5" min="0" placeholder="e.g. 20" />
+        </label>
+        <label class="field">
+          <span>Max P/B</span>
+          <input id="filterMaxPb" type="number" step="0.1" min="0" placeholder="e.g. 3.0" />
+        </label>
+        <label class="field">
+          <span>Min Yield %</span>
+          <input id="filterMinYield" type="number" step="0.5" min="0" placeholder="e.g. 3.5" />
+        </label>
+        <label class="field">
+          <span>Min ROE %</span>
+          <input id="filterMinRoe" type="number" step="1" placeholder="e.g. 15" />
+        </label>
+        <label class="field">
+          <span>Min Rev YoY %</span>
+          <input id="filterMinRevYoy" type="number" step="1" placeholder="e.g. 10" />
+        </label>
+        <label class="field">
+          <span>Max Debt %</span>
+          <input id="filterMaxDebt" type="number" step="5" min="0" max="100" placeholder="e.g. 60" />
+        </label>
+        <label class="field">
+          <span>Sort By</span>
+          <select id="sortBySelect">
+            <option value="dividendYieldPct:desc">Div Yield % (High → Low)</option>
+            <option value="peRatio:asc">P/E Ratio (Low → High)</option>
+            <option value="pbRatio:asc">P/B Ratio (Low → High)</option>
+            <option value="roePct:desc">ROE % (High → Low)</option>
+            <option value="revenueYoyPct:desc">Rev YoY % (High → Low)</option>
+            <option value="grossMarginPct:desc">Gross Margin % (High → Low)</option>
+            <option value="closePrice:desc">Close Price (High → Low)</option>
+            <option value="symbol:asc">Symbol (A → Z)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="presets-bar">
+        <span class="presets-label">Presets:</span>
+        <div class="presets-list" id="builtInPresets">
+          <button type="button" class="chip" data-preset="value">Value &amp; High Yield (P/E ≤ 16, Yield ≥ 3.5%)</button>
+          <button type="button" class="chip" data-preset="quality">Quality Compounders (ROE ≥ 18%, Debt ≤ 60%)</button>
+          <button type="button" class="chip" data-preset="growth">Revenue Momentum (YoY ≥ 20%)</button>
+        </div>
+        <div class="presets-list" id="userPresetsList"></div>
+        <form id="savePresetForm" class="save-preset-form">
+          <input id="presetNameInput" type="text" maxlength="60" placeholder="Save current filter as..." aria-label="Preset name" />
+          <button type="submit" class="btn btn-secondary btn-sm">Save Preset</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Main Split: Screener Table + Detail Panel -->
+    <section class="workspace-grid">
+      <div class="panel table-panel">
+        <div class="panel-header">
+          <h2>Results <span id="resultCountBadge" class="count-badge">0</span></h2>
+          <span id="lastUpdatedLabel" class="muted-text"></span>
+        </div>
+
+        <div class="table-scroll">
+          <table class="stock-table">
+            <thead>
+              <tr>
+                <th class="col-star" aria-label="Watchlist">★</th>
+                <th>Symbol</th>
+                <th>Name</th>
+                <th class="num">Close</th>
+                <th class="num">P/E</th>
+                <th class="num">P/B</th>
+                <th class="num">Yield%</th>
+                <th class="num">Rev YoY%</th>
+                <th class="num">GM%</th>
+                <th class="num">ROE%</th>
+                <th class="num">Debt%</th>
+                <th class="num">Cash Div</th>
+              </tr>
+            </thead>
+            <tbody id="stocksTableBody">
+              <tr><td colspan="12" class="empty-cell">Loading Taiwan stock data...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Stock Detail & Interactive Charts -->
+      <aside id="detailPanel" class="panel detail-panel" aria-label="Stock details">
+        <div id="detailEmpty" class="detail-empty">
+          <p>Select any stock from the screener table to inspect its weekly price chart, valuation multiples, monthly revenue, quarterly margins, dividends, and personal thesis.</p>
+        </div>
+
+        <div id="detailContent" class="detail-content hidden">
+          <div class="detail-header">
+            <div>
+              <div class="detail-title-row">
+                <h2 id="detailSymbol">—</h2>
+                <span id="detailName" class="detail-name">—</span>
+                <span id="detailMeta" class="badge">—</span>
+              </div>
+              <p id="detailTradeDate" class="muted-text">—</p>
+            </div>
+            <div class="detail-price-box">
+              <div id="detailClose" class="detail-price">—</div>
+              <div id="detailSpread" class="detail-spread">—</div>
+            </div>
+          </div>
+
+          <!-- 52-Week Range Bar -->
+          <div class="range-box">
+            <div class="range-labels">
+              <span>52w Low: <strong id="detailLow52">—</strong></span>
+              <span>1M: <strong id="detailRet1m">—</strong> · 3M: <strong id="detailRet3m">—</strong></span>
+              <span>52w High: <strong id="detailHigh52">—</strong></span>
+            </div>
+            <div class="range-track">
+              <div id="detailRangeFill" class="range-fill"></div>
+              <div id="detailRangeMarker" class="range-marker"></div>
+            </div>
+          </div>
+
+          <!-- Valuation & Fundamental Tiles -->
+          <div class="metric-tiles">
+            <div class="tile"><span>P/E</span><strong id="tilePe">—</strong></div>
+            <div class="tile"><span>P/B</span><strong id="tilePb">—</strong></div>
+            <div class="tile"><span>Yield</span><strong id="tileYield">—</strong></div>
+            <div class="tile"><span>TTM EPS</span><strong id="tileEps">—</strong></div>
+            <div class="tile"><span>ROE</span><strong id="tileRoe">—</strong></div>
+            <div class="tile"><span>Gross Margin</span><strong id="tileGm">—</strong></div>
+            <div class="tile"><span>Op Margin</span><strong id="tileOpm">—</strong></div>
+            <div class="tile"><span>Debt Ratio</span><strong id="tileDebt">—</strong></div>
+            <div class="tile"><span>Cash Div</span><strong id="tileDiv">—</strong></div>
+          </div>
+
+          <!-- Chart Tabs -->
+          <div class="chart-section">
+            <div class="chart-tabs" role="tablist">
+              <button type="button" class="tab active" data-chart="weekly">Weekly Price</button>
+              <button type="button" class="tab" data-chart="revenue">Monthly Revenue</button>
+              <button type="button" class="tab" data-chart="margins">Quarterly Margins</button>
+              <button type="button" class="tab" data-chart="dividends">Dividends</button>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="detailChart"></canvas>
+            </div>
+          </div>
+
+          <!-- Personal Watchlist & Investment Thesis -->
+          <form id="thesisForm" class="thesis-form">
+            <div class="thesis-header">
+              <h3>Watchlist &amp; Investment Thesis</h3>
+              <button id="removeWatchlistBtn" type="button" class="btn btn-danger btn-sm hidden">Remove</button>
+            </div>
+            <div class="thesis-grid">
+              <label class="field">
+                <span>Target Price (TWD)</span>
+                <input id="thesisTargetPrice" type="number" step="0.5" min="0" placeholder="Optional target buy price" />
+              </label>
+              <label class="field field-full">
+                <span>Investment Note (max 500 chars)</span>
+                <textarea id="thesisNote" rows="3" maxlength="500" placeholder="Key moat, valuation thesis, catalysts, or risk factors..."></textarea>
+              </label>
+            </div>
+            <div class="thesis-actions">
+              <button id="saveThesisBtn" type="submit" class="btn btn-primary">Save to Watchlist</button>
+              <button id="syncCurrentBtn" type="button" class="btn btn-secondary">Sync Live Data</button>
+            </div>
+          </form>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="/app.bundle.js"></script>
+</body>
+</html>

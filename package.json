@@ -1,0 +1,20 @@
+{
+  "name": "stockcat-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "StockCat — Taiwan Stock Fundamental & Valuation Dashboard",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/client.js --bundle --format=esm --minify --outfile=public/app.bundle.js",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "chart.js": "^4.4.8",
+    "express": "^4.21.2",
+    "firebase": "^11.4.0",
+    "firebase-admin": "^13.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

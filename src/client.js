@@ -1,0 +1,948 @@
+import { initializeApp } from "firebase/app";
+import {
+  GoogleAuthProvider,
+  getAuth,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+} from "firebase/auth";
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  getFirestore,
+  onSnapshot,
+  query,
+  setDoc,
+  where,
+} from "firebase/firestore";
+import Chart from "chart.js/auto";
+import firebaseConfig from "../firebase-applet-config.json";
+
+// ── 127.0.0.1 -> localhost normalization (Firebase Auth rejects numeric IPv4) ─
+const standaloneUrl = new URL(window.location.href);
+if (standaloneUrl.hostname === "127.0.0.1") {
+  standaloneUrl.hostname = "localhost";
+  window.location.replace(standaloneUrl.toString());
+}
+
+// ── Firebase Initialization ──────────────────────────────────────────────────
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+const OperationType = {
+  CREATE: "create",
+  UPDATE: "update",
+  DELETE: "delete",
+  LIST: "list",
+  GET: "get",
+  WRITE: "write",
+};
+
+function handleFirestoreError(error, operationType, path) {
+  const u = auth.currentUser;
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    operationType,
+    path,
+    authInfo: {
+      userId: u?.uid ?? null,
+      email: u?.email ?? null,
+      emailVerified: u?.emailVerified ?? null,
+      isAnonymous: u?.isAnonymous ?? null,
+      tenantId: u?.tenantId ?? null,
+      providerInfo:
+        u?.providerData?.map((p) => ({
+          providerId: p.providerId,
+          email: p.email,
+        })) || [],
+    },
+  };
+  console.error("Firestore Error: ", JSON.stringify(errInfo));
+  showBanner(errInfo.error, "error");
+  throw new Error(JSON.stringify(errInfo));
+}
+
+// ── App State ────────────────────────────────────────────────────────────────
+const state = {
+  stocks: [],
+  filtered: [],
+  selectedSymbol: null,
+  activeChart: "weekly",
+  watchlistOnly: false,
+  user: null,
+  watchlists: new Map(), // symbol -> { id, ...data }
+  presets: [], // [{ id, ...data }]
+  chartInstance: null,
+  twColors: true,
+};
+
+let unsubWatchlist = null;
+let unsubPresets = null;
+
+// ── DOM References ───────────────────────────────────────────────────────────
+const els = {
+  banner: document.getElementById("bannerContainer"),
+  searchInput: document.getElementById("searchInput"),
+  syncForm: document.getElementById("syncForm"),
+  syncSymbolInput: document.getElementById("syncSymbolInput"),
+  syncBtn: document.getElementById("syncBtn"),
+  refreshMarketBtn: document.getElementById("refreshMarketBtn"),
+  colorToggleBtn: document.getElementById("colorToggleBtn"),
+  authArea: document.getElementById("authArea"),
+  kpiCount: document.getElementById("kpiCount"),
+  kpiPe: document.getElementById("kpiPe"),
+  kpiYield: document.getElementById("kpiYield"),
+  kpiRoe: document.getElementById("kpiRoe"),
+  kpiWatchlist: document.getElementById("kpiWatchlist"),
+  watchlistOnlyBtn: document.getElementById("watchlistOnlyBtn"),
+  resetFiltersBtn: document.getElementById("resetFiltersBtn"),
+  filterMarket: document.getElementById("filterMarket"),
+  filterMaxPe: document.getElementById("filterMaxPe"),
+  filterMaxPb: document.getElementById("filterMaxPb"),
+  filterMinYield: document.getElementById("filterMinYield"),
+  filterMinRoe: document.getElementById("filterMinRoe"),
+  filterMinRevYoy: document.getElementById("filterMinRevYoy"),
+  filterMaxDebt: document.getElementById("filterMaxDebt"),
+  sortBySelect: document.getElementById("sortBySelect"),
+  builtInPresets: document.getElementById("builtInPresets"),
+  userPresetsList: document.getElementById("userPresetsList"),
+  savePresetForm: document.getElementById("savePresetForm"),
+  presetNameInput: document.getElementById("presetNameInput"),
+  resultCountBadge: document.getElementById("resultCountBadge"),
+  lastUpdatedLabel: document.getElementById("lastUpdatedLabel"),
+  stocksTableBody: document.getElementById("stocksTableBody"),
+  detailEmpty: document.getElementById("detailEmpty"),
+  detailContent: document.getElementById("detailContent"),
+  detailSymbol: document.getElementById("detailSymbol"),
+  detailName: document.getElementById("detailName"),
+  detailMeta: document.getElementById("detailMeta"),
+  detailTradeDate: document.getElementById("detailTradeDate"),
+  detailClose: document.getElementById("detailClose"),
+  detailSpread: document.getElementById("detailSpread"),
+  detailLow52: document.getElementById("detailLow52"),
+  detailHigh52: document.getElementById("detailHigh52"),
+  detailRet1m: document.getElementById("detailRet1m"),
+  detailRet3m: document.getElementById("detailRet3m"),
+  detailRangeFill: document.getElementById("detailRangeFill"),
+  detailRangeMarker: document.getElementById("detailRangeMarker"),
+  tilePe: document.getElementById("tilePe"),
+  tilePb: document.getElementById("tilePb"),
+  tileYield: document.getElementById("tileYield"),
+  tileEps: document.getElementById("tileEps"),
+  tileRoe: document.getElementById("tileRoe"),
+  tileGm: document.getElementById("tileGm"),
+  tileOpm: document.getElementById("tileOpm"),
+  tileDebt: document.getElementById("tileDebt"),
+  tileDiv: document.getElementById("tileDiv"),
+  detailChartCanvas: document.getElementById("detailChart"),
+  thesisForm: document.getElementById("thesisForm"),
+  thesisTargetPrice: document.getElementById("thesisTargetPrice"),
+  thesisNote: document.getElementById("thesisNote"),
+  saveThesisBtn: document.getElementById("saveThesisBtn"),
+  removeWatchlistBtn: document.getElementById("removeWatchlistBtn"),
+  syncCurrentBtn: document.getElementById("syncCurrentBtn"),
+};
+
+// ── UI Helpers ───────────────────────────────────────────────────────────────
+function showBanner(message, type = "info", { showOpenBrowserLink = false } = {}) {
+  els.banner.innerHTML = "";
+  const div = document.createElement("div");
+  div.className = `banner banner-${type}`;
+  const span = document.createElement("span");
+  span.textContent = message;
+  div.appendChild(span);
+
+  if (showOpenBrowserLink) {
+    const link = document.createElement("a");
+    link.href = standaloneUrl.toString();
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Open in Browser to Sign In";
+    div.appendChild(link);
+  }
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "btn btn-ghost btn-sm";
+  closeBtn.textContent = "Dismiss";
+  closeBtn.addEventListener("click", () => div.remove());
+  div.appendChild(closeBtn);
+
+  els.banner.appendChild(div);
+}
+
+function fmtNum(val, suffix = "") {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return "—";
+  return `${Number(val).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${suffix}`;
+}
+
+function fmtSigned(val, suffix = "") {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return "—";
+  const n = Number(val);
+  const sign = n > 0 ? "+" : "";
+  return `${sign}${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${suffix}`;
+}
+
+function signClass(val) {
+  if (val === null || val === undefined) return "";
+  if (Number(val) > 0) return "val-up";
+  if (Number(val) < 0) return "val-down";
+  return "";
+}
+
+function median(values) {
+  const valid = values.filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v)) && Number(v) > 0).map(Number).sort((a, b) => a - b);
+  if (!valid.length) return null;
+  const mid = Math.floor(valid.length / 2);
+  return valid.length % 2 ? valid[mid] : (valid[mid - 1] + valid[mid]) / 2;
+}
+
+// ── Authentication (signInWithPopup only) ────────────────────────────────────
+async function ensureSignedIn() {
+  if (auth.currentUser) return auth.currentUser;
+  if (window.location.hostname === "127.0.0.1") {
+    const target = new URL(window.location.href);
+    target.hostname = "localhost";
+    window.location.replace(target.toString());
+    return null;
+  }
+  const inIframe = window.self !== window.top;
+  try {
+    const result = await signInWithPopup(auth, new GoogleAuthProvider());
+    return result.user;
+  } catch (err) {
+    const code = err?.code || "";
+    const popupFallbackCodes = new Set([
+      "auth/popup-blocked",
+      "auth/popup-closed-by-user",
+      "auth/cancelled-popup-request",
+      "auth/unauthorized-domain",
+    ]);
+    if (inIframe || popupFallbackCodes.has(code)) {
+      showBanner(
+        "Sign-in popup could not complete in this view. Open StockCat directly in a browser tab to sign in with Google.",
+        "error",
+        { showOpenBrowserLink: true },
+      );
+    } else {
+      showBanner(`Sign-in failed: ${err?.message || code}`, "error");
+    }
+    return null;
+  }
+}
+
+function renderAuthArea() {
+  els.authArea.innerHTML = "";
+  if (state.user) {
+    const pill = document.createElement("div");
+    pill.className = "user-pill";
+    if (state.user.photoURL) {
+      const img = document.createElement("img");
+      img.src = state.user.photoURL;
+      img.alt = "";
+      pill.appendChild(img);
+    }
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = state.user.displayName || state.user.email || "Signed in";
+    pill.appendChild(nameSpan);
+    els.authArea.appendChild(pill);
+
+    const outBtn = document.createElement("button");
+    outBtn.type = "button";
+    outBtn.className = "btn btn-ghost btn-sm";
+    outBtn.textContent = "Sign out";
+    outBtn.addEventListener("click", () => signOut(auth));
+    els.authArea.appendChild(outBtn);
+  } else {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-primary";
+    btn.textContent = "Sign in with Google";
+    btn.addEventListener("click", () => ensureSignedIn());
+    els.authArea.appendChild(btn);
+  }
+}
+
+onAuthStateChanged(auth, (user) => {
+  state.user = user;
+  renderAuthArea();
+
+  if (unsubWatchlist) {
+    unsubWatchlist();
+    unsubWatchlist = null;
+  }
+  if (unsubPresets) {
+    unsubPresets();
+    unsubPresets = null;
+  }
+
+  if (!user) {
+    state.watchlists.clear();
+    state.presets = [];
+    renderUserPresets();
+    applyFiltersAndRender();
+    renderDetail();
+    return;
+  }
+
+  const wlQuery = query(collection(db, "watchlists"), where("ownerId", "==", user.uid));
+  unsubWatchlist = onSnapshot(
+    wlQuery,
+    (snap) => {
+      state.watchlists.clear();
+      snap.forEach((docSnap) => {
+        const data = docSnap.data();
+        if (data?.symbol) {
+          state.watchlists.set(data.symbol, { id: docSnap.id, ...data });
+        }
+      });
+      els.kpiWatchlist.textContent = String(state.watchlists.size);
+      applyFiltersAndRender();
+      renderDetail();
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, "watchlists"),
+  );
+
+  const presetQuery = query(collection(db, "screenerPresets"), where("ownerId", "==", user.uid));
+  unsubPresets = onSnapshot(
+    presetQuery,
+    (snap) => {
+      state.presets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      renderUserPresets();
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, "screenerPresets"),
+  );
+});
+
+// ── Stock Loading (Firestore Web SDK when signed in, /api/stocks for visitors) ─
+async function loadStocks() {
+  try {
+    let loaded = [];
+    if (auth.currentUser) {
+      const snap = await getDocs(collection(db, "stocks"));
+      if (!snap.empty) {
+        loaded = snap.docs
+          .map((d) => d.data())
+          .sort((a, b) => String(a.symbol).localeCompare(String(b.symbol)));
+      }
+    }
+    if (!loaded.length) {
+      const resp = await fetch("/api/stocks");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const json = await resp.json();
+      loaded = json.stocks || [];
+    }
+    state.stocks = loaded;
+
+    if (!state.selectedSymbol && state.stocks.length) {
+      const tsmc = state.stocks.find((s) => s.symbol === "2330");
+      state.selectedSymbol = tsmc ? tsmc.symbol : state.stocks[0].symbol;
+    }
+    renderKpis();
+    applyFiltersAndRender();
+    renderDetail();
+  } catch (err) {
+    if (String(err?.message || "").includes("Missing or insufficient permissions")) {
+      handleFirestoreError(err, OperationType.LIST, "stocks");
+    } else {
+      showBanner(`Unable to load market data: ${err?.message || err}`, "error");
+    }
+  }
+}
+
+// ── Filtering & Sorting ──────────────────────────────────────────────────────
+function getCurrentFilters() {
+  const numOrNull = (input) => {
+    const raw = input.value.trim();
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  };
+  return {
+    market: els.filterMarket.value || "all",
+    maxPe: numOrNull(els.filterMaxPe),
+    maxPb: numOrNull(els.filterMaxPb),
+    minYield: numOrNull(els.filterMinYield),
+    minRoe: numOrNull(els.filterMinRoe),
+    minRevYoy: numOrNull(els.filterMinRevYoy),
+    maxDebt: numOrNull(els.filterMaxDebt),
+  };
+}
+
+function setFilters(f) {
+  els.filterMarket.value = f.market ?? "all";
+  els.filterMaxPe.value = f.maxPe ?? "";
+  els.filterMaxPb.value = f.maxPb ?? "";
+  els.filterMinYield.value = f.minYield ?? "";
+  els.filterMinRoe.value = f.minRoe ?? "";
+  els.filterMinRevYoy.value = f.minRevYoy ?? "";
+  els.filterMaxDebt.value = f.maxDebt ?? "";
+  applyFiltersAndRender();
+}
+
+function applyFiltersAndRender() {
+  const f = getCurrentFilters();
+  const q = els.searchInput.value.trim().toLowerCase();
+
+  const matches = state.stocks.filter((s) => {
+    if (state.watchlistOnly && !state.watchlists.has(s.symbol)) return false;
+    if (q && !String(s.symbol).toLowerCase().includes(q) && !String(s.name || "").toLowerCase().includes(q)) {
+      return false;
+    }
+    if (f.market !== "all" && s.market !== f.market) return false;
+    if (f.maxPe !== null && (s.peRatio === null || s.peRatio === undefined || s.peRatio <= 0 || s.peRatio > f.maxPe)) {
+      return false;
+    }
+    if (f.maxPb !== null && (s.pbRatio === null || s.pbRatio === undefined || s.pbRatio <= 0 || s.pbRatio > f.maxPb)) {
+      return false;
+    }
+    if (f.minYield !== null && (s.dividendYieldPct === null || s.dividendYieldPct === undefined || s.dividendYieldPct < f.minYield)) {
+      return false;
+    }
+    if (f.minRoe !== null && (s.roePct === null || s.roePct === undefined || s.roePct < f.minRoe)) {
+      return false;
+    }
+    if (f.minRevYoy !== null && (s.revenueYoyPct === null || s.revenueYoyPct === undefined || s.revenueYoyPct < f.minRevYoy)) {
+      return false;
+    }
+    if (f.maxDebt !== null && (s.debtRatioPct === null || s.debtRatioPct === undefined || s.debtRatioPct > f.maxDebt)) {
+      return false;
+    }
+    return true;
+  });
+
+  const [sortField, sortDir] = (els.sortBySelect.value || "dividendYieldPct:desc").split(":");
+  const desc = sortDir === "desc";
+  matches.sort((a, b) => {
+    const va = a[sortField];
+    const vb = b[sortField];
+    if (sortField === "symbol") {
+      return desc ? String(vb).localeCompare(String(va)) : String(va).localeCompare(String(vb));
+    }
+    const aNull = va === null || va === undefined;
+    const bNull = vb === null || vb === undefined;
+    if (aNull && bNull) return 0;
+    if (aNull) return 1;
+    if (bNull) return -1;
+    return desc ? Number(vb) - Number(va) : Number(va) - Number(vb);
+  });
+
+  state.filtered = matches;
+  renderTable();
+}
+
+function renderKpis() {
+  els.kpiCount.textContent = String(state.stocks.length);
+  els.kpiPe.textContent = fmtNum(median(state.stocks.map((s) => s.peRatio)));
+  els.kpiYield.textContent = fmtNum(median(state.stocks.map((s) => s.dividendYieldPct)), "%");
+  const roes = state.stocks.map((s) => s.roePct).filter((v) => v !== null && v !== undefined);
+  const avgRoe = roes.length ? roes.reduce((a, b) => a + b, 0) / roes.length : null;
+  els.kpiRoe.textContent = fmtNum(avgRoe, "%");
+  els.kpiWatchlist.textContent = String(state.watchlists.size);
+
+  const latestUpdate = state.stocks
+    .map((s) => s.latestTradeDate)
+    .filter(Boolean)
+    .sort()
+    .pop();
+  els.lastUpdatedLabel.textContent = latestUpdate ? `Latest data: ${latestUpdate}` : "";
+}
+
+function renderTable() {
+  els.resultCountBadge.textContent = String(state.filtered.length);
+  els.stocksTableBody.innerHTML = "";
+
+  if (!state.filtered.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 12;
+    td.className = "empty-cell";
+    td.textContent = "No stocks match your current filters.";
+    tr.appendChild(td);
+    els.stocksTableBody.appendChild(tr);
+    return;
+  }
+
+  for (const s of state.filtered) {
+    const tr = document.createElement("tr");
+    if (s.symbol === state.selectedSymbol) tr.classList.add("selected");
+
+    // Star column
+    const tdStar = document.createElement("td");
+    const starBtn = document.createElement("button");
+    starBtn.type = "button";
+    const isStarred = state.watchlists.has(s.symbol);
+    starBtn.className = `star-btn${isStarred ? " active" : ""}`;
+    starBtn.textContent = isStarred ? "★" : "☆";
+    starBtn.title = isStarred ? "Remove from watchlist" : "Add to watchlist";
+    starBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleWatchlist(s);
+    });
+    tdStar.appendChild(starBtn);
+    tr.appendChild(tdStar);
+
+    // Symbol
+    const tdSym = document.createElement("td");
+    const codeSpan = document.createElement("span");
+    codeSpan.className = "sym-code";
+    codeSpan.textContent = s.symbol;
+    const mktSpan = document.createElement("span");
+    mktSpan.className = "mkt-tag";
+    mktSpan.textContent = s.market || "";
+    tdSym.append(codeSpan, mktSpan);
+    tr.appendChild(tdSym);
+
+    // Name
+    const tdName = document.createElement("td");
+    tdName.textContent = s.name || s.symbol;
+    tr.appendChild(tdName);
+
+    const cells = [
+      { text: fmtNum(s.closePrice), cls: `num ${signClass(s.spread)}` },
+      { text: fmtNum(s.peRatio), cls: "num" },
+      { text: fmtNum(s.pbRatio), cls: "num" },
+      { text: fmtNum(s.dividendYieldPct, "%"), cls: "num" },
+      { text: fmtSigned(s.revenueYoyPct, "%"), cls: `num ${signClass(s.revenueYoyPct)}` },
+      { text: fmtNum(s.grossMarginPct, "%"), cls: "num" },
+      { text: fmtNum(s.roePct, "%"), cls: "num" },
+      { text: fmtNum(s.debtRatioPct, "%"), cls: "num" },
+      { text: fmtNum(s.latestCashDividend), cls: "num" },
+    ];
+    for (const c of cells) {
+      const td = document.createElement("td");
+      td.className = c.cls;
+      td.textContent = c.text;
+      tr.appendChild(td);
+    }
+
+    tr.addEventListener("click", () => {
+      state.selectedSymbol = s.symbol;
+      renderTable();
+      renderDetail();
+    });
+    els.stocksTableBody.appendChild(tr);
+  }
+}
+
+// ── Stock Detail & Chart.js ──────────────────────────────────────────────────
+function renderDetail() {
+  const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
+  if (!stock) {
+    els.detailEmpty.classList.remove("hidden");
+    els.detailContent.classList.add("hidden");
+    return;
+  }
+  els.detailEmpty.classList.add("hidden");
+  els.detailContent.classList.remove("hidden");
+
+  els.detailSymbol.textContent = stock.symbol;
+  els.detailName.textContent = stock.name || stock.symbol;
+  els.detailMeta.textContent = `${stock.market || "—"} · ${stock.industry || "—"}`;
+  els.detailTradeDate.textContent = `Latest trading date: ${stock.latestTradeDate || "—"}`;
+  els.detailClose.textContent = fmtNum(stock.closePrice);
+  els.detailClose.className = `detail-price ${signClass(stock.spread)}`;
+  els.detailSpread.textContent = stock.spread !== null && stock.spread !== undefined
+    ? `${fmtSigned(stock.spread)} TWD (weekly)`
+    : "—";
+  els.detailSpread.className = `detail-spread ${signClass(stock.spread)}`;
+
+  els.detailLow52.textContent = fmtNum(stock.low52w);
+  els.detailHigh52.textContent = fmtNum(stock.high52w);
+  els.detailRet1m.textContent = fmtSigned(stock.return1mPct, "%");
+  els.detailRet1m.className = signClass(stock.return1mPct);
+  els.detailRet3m.textContent = fmtSigned(stock.return3mPct, "%");
+  els.detailRet3m.className = signClass(stock.return3mPct);
+
+  let posPct = 50;
+  if (stock.high52w && stock.low52w && stock.high52w > stock.low52w && stock.closePrice) {
+    posPct = Math.max(0, Math.min(100, ((stock.closePrice - stock.low52w) / (stock.high52w - stock.low52w)) * 100));
+  }
+  els.detailRangeFill.style.width = `${posPct}%`;
+  els.detailRangeMarker.style.left = `${posPct}%`;
+
+  els.tilePe.textContent = fmtNum(stock.peRatio);
+  els.tilePb.textContent = fmtNum(stock.pbRatio);
+  els.tileYield.textContent = fmtNum(stock.dividendYieldPct, "%");
+  els.tileEps.textContent = fmtNum(stock.ttmEps);
+  els.tileRoe.textContent = fmtNum(stock.roePct, "%");
+  els.tileGm.textContent = fmtNum(stock.grossMarginPct, "%");
+  els.tileOpm.textContent = fmtNum(stock.operatingMarginPct, "%");
+  els.tileDebt.textContent = fmtNum(stock.debtRatioPct, "%");
+  els.tileDiv.textContent = stock.latestCashDividend !== null && stock.latestCashDividend !== undefined
+    ? `${fmtNum(stock.latestCashDividend)} (${stock.dividendStreakYears || 0}y)`
+    : "—";
+
+  // Watchlist thesis state
+  const saved = state.watchlists.get(stock.symbol);
+  els.thesisTargetPrice.value = saved?.targetPrice ?? "";
+  els.thesisNote.value = saved?.thesis ?? "";
+  els.saveThesisBtn.textContent = saved ? "Update Watchlist Note" : "Save to Watchlist";
+  els.removeWatchlistBtn.classList.toggle("hidden", !saved);
+
+  renderChart(stock);
+}
+
+function renderChart(stock) {
+  if (state.chartInstance) {
+    state.chartInstance.destroy();
+    state.chartInstance = null;
+  }
+
+  const ctx = els.detailChartCanvas.getContext("2d");
+  const commonScales = {
+    x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "rgba(148,163,184,0.08)" } },
+    y: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } },
+  };
+  const commonPlugins = {
+    legend: { labels: { color: "#cbd5e1", boxWidth: 12, font: { size: 11 } } },
+  };
+
+  if (state.activeChart === "weekly") {
+    const series = stock.weeklyPrices || [];
+    state.chartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: series.map((w) => w.tradeDate || w.weekDate),
+        datasets: [
+          {
+            label: "Weekly Close (TWD)",
+            data: series.map((w) => w.close),
+            borderColor: "#38bdf8",
+            backgroundColor: "rgba(56, 189, 248, 0.16)",
+            fill: true,
+            tension: 0.22,
+            pointRadius: 2,
+          },
+        ],
+      },
+      options: { responsive: true, maintainAspectRatio: false, scales: commonScales, plugins: commonPlugins },
+    });
+  } else if (state.activeChart === "revenue") {
+    const rev = stock.monthlyRevenue || [];
+    state.chartInstance = new Chart(ctx, {
+      data: {
+        labels: rev.map((r) => r.month),
+        datasets: [
+          {
+            type: "bar",
+            label: "Revenue (億 TWD)",
+            data: rev.map((r) => r.revenueBn),
+            backgroundColor: "rgba(56, 189, 248, 0.55)",
+            yAxisID: "y",
+          },
+          {
+            type: "line",
+            label: "YoY %",
+            data: rev.map((r) => r.yoyPct),
+            borderColor: "#fbbf24",
+            tension: 0.25,
+            yAxisID: "y1",
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: commonPlugins,
+        scales: {
+          x: commonScales.x,
+          y: { ...commonScales.y, position: "left" },
+          y1: { ticks: { color: "#fbbf24" }, grid: { drawOnChartArea: false }, position: "right" },
+        },
+      },
+    });
+  } else if (state.activeChart === "margins") {
+    const q = stock.quarterlyFinancials || [];
+    state.chartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: q.map((r) => r.quarter),
+        datasets: [
+          { label: "Gross Margin %", data: q.map((r) => r.grossMarginPct), borderColor: "#38bdf8", tension: 0.2 },
+          { label: "Op Margin %", data: q.map((r) => r.operatingMarginPct), borderColor: "#a78bfa", tension: 0.2 },
+          { label: "Net Margin %", data: q.map((r) => r.netMarginPct), borderColor: "#34d399", tension: 0.2 },
+        ],
+      },
+      options: { responsive: true, maintainAspectRatio: false, scales: commonScales, plugins: commonPlugins },
+    });
+  } else if (state.activeChart === "dividends") {
+    const divs = stock.annualDividends || [];
+    state.chartInstance = new Chart(ctx, {
+      type: "bar",
+      data: {
+        labels: divs.map((d) => String(d.year)),
+        datasets: [
+          { label: "Cash Dividend", data: divs.map((d) => d.cashDividend), backgroundColor: "#38bdf8" },
+          { label: "Stock Dividend", data: divs.map((d) => d.stockDividend), backgroundColor: "#fbbf24" },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: commonPlugins,
+        scales: {
+          x: { ...commonScales.x, stacked: true },
+          y: { ...commonScales.y, stacked: true },
+        },
+      },
+    });
+  }
+}
+
+// ── Watchlist CRUD (Firestore Web SDK) ───────────────────────────────────────
+function watchlistDocId(uid, symbol) {
+  return `${uid}_${symbol}`;
+}
+
+async function toggleWatchlist(stock) {
+  const user = await ensureSignedIn();
+  if (!user) return;
+  const docId = watchlistDocId(user.uid, stock.symbol);
+  const ref = doc(db, "watchlists", docId);
+  try {
+    if (state.watchlists.has(stock.symbol)) {
+      await deleteDoc(ref);
+      showBanner(`Removed ${stock.symbol} ${stock.name} from your watchlist.`);
+    } else {
+      const now = new Date().toISOString();
+      await setDoc(ref, {
+        ownerId: user.uid,
+        symbol: stock.symbol,
+        stockName: stock.name || stock.symbol,
+        thesis: "",
+        createdAt: now,
+        updatedAt: now,
+      });
+      showBanner(`Added ${stock.symbol} ${stock.name} to your watchlist.`);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `watchlists/${docId}`);
+  }
+}
+
+els.thesisForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
+  if (!stock) return;
+  const user = await ensureSignedIn();
+  if (!user) return;
+
+  const docId = watchlistDocId(user.uid, stock.symbol);
+  const existing = state.watchlists.get(stock.symbol);
+  const rawTarget = els.thesisTargetPrice.value.trim();
+  const targetPrice = rawTarget ? Number(rawTarget) : null;
+  const thesis = els.thesisNote.value.trim().slice(0, 500);
+  const now = new Date().toISOString();
+
+  const payload = {
+    ownerId: user.uid,
+    symbol: stock.symbol,
+    stockName: stock.name || stock.symbol,
+    thesis,
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+  if (targetPrice !== null && Number.isFinite(targetPrice) && targetPrice > 0) {
+    payload.targetPrice = targetPrice;
+  }
+
+  try {
+    await setDoc(doc(db, "watchlists", docId), payload);
+    showBanner(`Saved watchlist note for ${stock.symbol} ${stock.name}.`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `watchlists/${docId}`);
+  }
+});
+
+els.removeWatchlistBtn.addEventListener("click", async () => {
+  const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
+  if (!stock || !state.user) return;
+  const docId = watchlistDocId(state.user.uid, stock.symbol);
+  try {
+    await deleteDoc(doc(db, "watchlists", docId));
+    showBanner(`Removed ${stock.symbol} from your watchlist.`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `watchlists/${docId}`);
+  }
+});
+
+// ── Screener Presets CRUD (Firestore Web SDK) ────────────────────────────────
+function renderUserPresets() {
+  els.userPresetsList.innerHTML = "";
+  for (const p of state.presets) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip";
+    chip.textContent = p.name;
+    chip.addEventListener("click", () => setFilters(p));
+
+    const del = document.createElement("span");
+    del.className = "chip-del";
+    del.textContent = "×";
+    del.title = "Delete preset";
+    del.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      try {
+        await deleteDoc(doc(db, "screenerPresets", p.id));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `screenerPresets/${p.id}`);
+      }
+    });
+    chip.appendChild(del);
+    els.userPresetsList.appendChild(chip);
+  }
+}
+
+els.savePresetForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = els.presetNameInput.value.trim().slice(0, 60);
+  if (!name) {
+    showBanner("Please enter a preset name first.", "error");
+    return;
+  }
+  const user = await ensureSignedIn();
+  if (!user) return;
+
+  const f = getCurrentFilters();
+  const now = new Date().toISOString();
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "preset";
+  const docId = `${user.uid}_${slug}_${Date.now().toString(36)}`;
+  const payload = {
+    ownerId: user.uid,
+    name,
+    market: f.market,
+    createdAt: now,
+    updatedAt: now,
+  };
+  for (const key of ["maxPe", "maxPb", "minYield", "minRoe", "minRevYoy", "maxDebt"]) {
+    if (f[key] !== null) payload[key] = f[key];
+  }
+
+  try {
+    await setDoc(doc(db, "screenerPresets", docId), payload);
+    els.presetNameInput.value = "";
+    showBanner(`Saved preset "${name}".`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `screenerPresets/${docId}`);
+  }
+});
+
+// ── Live Market Sync Actions (Authenticated Backend API) ─────────────────────
+async function triggerSync(body, buttonEl) {
+  const user = await ensureSignedIn();
+  if (!user) return;
+  const origText = buttonEl.textContent;
+  buttonEl.disabled = true;
+  buttonEl.textContent = "Syncing...";
+  try {
+    const idToken = await user.getIdToken();
+    const resp = await fetch("/api/sync", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(body),
+    });
+    const json = await resp.json();
+    if (!resp.ok) {
+      throw new Error(json.error || `HTTP ${resp.status}`);
+    }
+    if (json.stock) {
+      state.selectedSymbol = json.stock.symbol;
+      showBanner(`Synced live weekly price, valuation & fundamentals for ${json.stock.symbol} ${json.stock.name}.`);
+    } else {
+      showBanner(`Refreshed ${json.updatedCount ?? 0} tracked stocks with latest TWSE/TPEx quotes.`);
+    }
+    await loadStocks();
+  } catch (err) {
+    showBanner(`Sync failed: ${err?.message || err}`, "error");
+  } finally {
+    buttonEl.disabled = false;
+    buttonEl.textContent = origText;
+  }
+}
+
+els.syncForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const sym = els.syncSymbolInput.value.trim().toUpperCase();
+  if (!/^[A-Za-z0-9]{4,10}$/.test(sym)) {
+    showBanner("Enter a valid TWSE/TPEx stock symbol (e.g. 2330, 3231, 6894).", "error");
+    return;
+  }
+  triggerSync({ symbol: sym }, els.syncBtn);
+  els.syncSymbolInput.value = "";
+});
+
+els.refreshMarketBtn.addEventListener("click", () => {
+  triggerSync({ mode: "market" }, els.refreshMarketBtn);
+});
+
+els.syncCurrentBtn.addEventListener("click", () => {
+  if (state.selectedSymbol) {
+    triggerSync({ symbol: state.selectedSymbol }, els.syncCurrentBtn);
+  }
+});
+
+// ── Event Wiring ─────────────────────────────────────────────────────────────
+for (const input of [
+  els.searchInput,
+  els.filterMarket,
+  els.filterMaxPe,
+  els.filterMaxPb,
+  els.filterMinYield,
+  els.filterMinRoe,
+  els.filterMinRevYoy,
+  els.filterMaxDebt,
+  els.sortBySelect,
+]) {
+  input.addEventListener("input", applyFiltersAndRender);
+  input.addEventListener("change", applyFiltersAndRender);
+}
+
+els.watchlistOnlyBtn.addEventListener("click", () => {
+  state.watchlistOnly = !state.watchlistOnly;
+  els.watchlistOnlyBtn.classList.toggle("active", state.watchlistOnly);
+  applyFiltersAndRender();
+});
+
+els.resetFiltersBtn.addEventListener("click", () => {
+  els.searchInput.value = "";
+  state.watchlistOnly = false;
+  els.watchlistOnlyBtn.classList.remove("active");
+  setFilters({ market: "all" });
+});
+
+els.builtInPresets.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-preset]");
+  if (!btn) return;
+  const preset = btn.dataset.preset;
+  if (preset === "value") setFilters({ market: "all", maxPe: 16, minYield: 3.5 });
+  if (preset === "quality") setFilters({ market: "all", minRoe: 18, maxDebt: 60 });
+  if (preset === "growth") setFilters({ market: "all", minRevYoy: 20 });
+});
+
+document.querySelectorAll(".chart-tabs .tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".chart-tabs .tab").forEach((t) => t.classList.remove("active"));
+    tab.classList.add("active");
+    state.activeChart = tab.dataset.chart;
+    const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
+    if (stock) renderChart(stock);
+  });
+});
+
+els.colorToggleBtn.addEventListener("click", () => {
+  state.twColors = !state.twColors;
+  document.body.classList.toggle("palette-tw", state.twColors);
+  document.body.classList.toggle("palette-us", !state.twColors);
+  els.colorToggleBtn.textContent = state.twColors ? "TW Colors" : "US Colors";
+});
+
+// Boot
+renderAuthArea();
+loadStocks();

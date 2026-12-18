@@ -77,3 +77,11 @@ venv/
 *.db-shm
 *.sqlite
 *.sqlite3
+
+# Web dashboard dependencies, build output & project-specific Firebase config
+node_modules/
+.env*
+public/app.bundle.js
+.firebaserc
+firebase-applet-config.json
+

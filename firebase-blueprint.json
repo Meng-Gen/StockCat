@@ -1,0 +1,233 @@
+{
+  "entities": {
+    "Stock": {
+      "title": "Stock",
+      "description": "Server-synced Taiwan stock fundamentals, weekly OHLCV history, and weekly valuation multiples",
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "description": "TWSE or TPEx ticker code",
+          "maxLength": 10,
+          "pattern": "^[A-Za-z0-9]{4,10}$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Company short name",
+          "maxLength": 80
+        },
+        "market": {
+          "type": "string",
+          "description": "Market category (上市 or 上櫃)",
+          "maxLength": 20
+        },
+        "industry": {
+          "type": "string",
+          "description": "Industry category",
+          "maxLength": 60
+        },
+        "latestTradeDate": {
+          "type": "string",
+          "description": "Latest trading date (YYYY-MM-DD)",
+          "maxLength": 10
+        },
+        "closePrice": {
+          "type": "number",
+          "description": "Latest weekly close price in TWD"
+        },
+        "spread": {
+          "type": "number",
+          "description": "Weekly price change in TWD"
+        },
+        "peRatio": {
+          "type": "number",
+          "description": "Latest weekly P/E ratio"
+        },
+        "pbRatio": {
+          "type": "number",
+          "description": "Latest weekly P/B ratio"
+        },
+        "dividendYieldPct": {
+          "type": "number",
+          "description": "Latest weekly dividend yield %"
+        },
+        "high52w": {
+          "type": "number",
+          "description": "52-week high price"
+        },
+        "low52w": {
+          "type": "number",
+          "description": "52-week low price"
+        },
+        "return1mPct": {
+          "type": "number",
+          "description": "1-month price return %"
+        },
+        "return3mPct": {
+          "type": "number",
+          "description": "3-month price return %"
+        },
+        "revenueYoyPct": {
+          "type": "number",
+          "description": "Latest monthly revenue YoY %"
+        },
+        "revenueMomPct": {
+          "type": "number",
+          "description": "Latest monthly revenue MoM %"
+        },
+        "grossMarginPct": {
+          "type": "number",
+          "description": "Latest quarterly gross margin %"
+        },
+        "operatingMarginPct": {
+          "type": "number",
+          "description": "Latest quarterly operating margin %"
+        },
+        "netMarginPct": {
+          "type": "number",
+          "description": "Latest quarterly net margin %"
+        },
+        "roePct": {
+          "type": "number",
+          "description": "TTM return on equity %"
+        },
+        "debtRatioPct": {
+          "type": "number",
+          "description": "Latest debt ratio %"
+        },
+        "ttmEps": {
+          "type": "number",
+          "description": "Trailing 12-month EPS"
+        },
+        "latestCashDividend": {
+          "type": "number",
+          "description": "Latest annual cash dividend per share"
+        },
+        "dividendStreakYears": {
+          "type": "integer",
+          "description": "Consecutive years of cash dividends"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last sync",
+          "maxLength": 40
+        }
+      },
+      "required": ["symbol", "name", "market", "updatedAt"]
+    },
+    "WatchlistItem": {
+      "title": "WatchlistItem",
+      "description": "Personal tracked stock and investment thesis owned by a signed-in user",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "maxLength": 128
+        },
+        "symbol": {
+          "type": "string",
+          "description": "TWSE or TPEx ticker code",
+          "maxLength": 10,
+          "pattern": "^[A-Za-z0-9]{4,10}$"
+        },
+        "stockName": {
+          "type": "string",
+          "description": "Company short name",
+          "maxLength": 80
+        },
+        "targetPrice": {
+          "type": "number",
+          "description": "Optional target buy price in TWD"
+        },
+        "thesis": {
+          "type": "string",
+          "description": "Personal investment thesis or note",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO creation timestamp",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO update timestamp",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "symbol", "stockName", "createdAt", "updatedAt"]
+    },
+    "ScreenerPreset": {
+      "title": "ScreenerPreset",
+      "description": "Saved screener filter configuration owned by a signed-in user",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Human-readable preset name",
+          "maxLength": 60
+        },
+        "market": {
+          "type": "string",
+          "description": "Market filter (all, 上市, 上櫃)",
+          "maxLength": 20
+        },
+        "maxPe": {
+          "type": "number",
+          "description": "Maximum P/E filter"
+        },
+        "maxPb": {
+          "type": "number",
+          "description": "Maximum P/B filter"
+        },
+        "minYield": {
+          "type": "number",
+          "description": "Minimum dividend yield % filter"
+        },
+        "minRoe": {
+          "type": "number",
+          "description": "Minimum ROE % filter"
+        },
+        "minRevYoy": {
+          "type": "number",
+          "description": "Minimum monthly revenue YoY % filter"
+        },
+        "maxDebt": {
+          "type": "number",
+          "description": "Maximum debt ratio % filter"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO creation timestamp",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO update timestamp",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "name", "market", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/stocks/{symbol}": {
+      "schema": "Stock",
+      "description": "Publicly readable, server-synced Taiwan stock fundamentals, weekly OHLCV history, and weekly valuation records"
+    },
+    "/watchlists/{itemId}": {
+      "schema": "WatchlistItem",
+      "description": "Private user watchlist items and investment notes filtered by ownerId"
+    },
+    "/screenerPresets/{presetId}": {
+      "schema": "ScreenerPreset",
+      "description": "Private user-saved screener filter presets filtered by ownerId"
+    }
+  }
+}

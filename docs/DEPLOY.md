@@ -1,0 +1,88 @@
+# Deploying the StockCat Web Dashboard
+
+StockCat includes a responsive web dashboard (`server.js` + `public/`) for screening TWSE/TPEx stocks, inspecting weekly price & valuation charts, managing personal watchlists/notes, and triggering live TWSE/TPEx/FinMind syncs.
+
+---
+
+## 1. Google Cloud Starter Tier (Free, Billing-Free Live URL)
+
+Google Cloud Starter Tier runs with **no billing account attached**, so it cannot charge you — if a free-tier quota is ever reached, requests stop instead of billing.
+
+### Prerequisites
+- `gcloud` CLI (v595+) signed into your personal Google Account
+- Node.js 22+ (or Bun for faster local installs)
+
+### Build & Deploy to Cloud Run
+```bash
+# 0. On a fresh clone, copy firebase-applet-config.example.json -> firebase-applet-config.json
+#    and fill in your Firebase Web App SDK config + Firestore database ID (stockcat-db).
+
+# 1. Install dependencies and build the browser bundle
+npm install
+npm run build
+
+# 2. Deploy Firestore security rules (once, or whenever firestore.rules changes)
+gcloud alpha firebase security-rules release "cloud.firestore/stockcat-db" \
+  --source=firestore.rules \
+  --project="$(gcloud config get project --quiet)" \
+  --quiet
+
+# 3. Deploy to Cloud Run directly from source (no Dockerfile needed)
+CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy stockcat-web \
+  --project="$(gcloud config get project --quiet)" \
+  --source . --no-build --base-image=nodejs22 --run-upload \
+  --region=us-east1 --allow-unauthenticated \
+  --max=1 --no-cpu-boost \
+  --labels=managed-by=antigravity --quiet
+```
+
+### Optional: Map a Free `.cloud.run` Custom URL
+```bash
+gcloud alpha run domain-mappings create \
+  --service=stockcat-web \
+  --domain=<your-subdomain>.cloud.run \
+  --project="$(gcloud config get project --quiet)" \
+  --region=us-east1 --quiet
+```
+> Allow ~8–10 seconds for DNS/TLS propagation, and authorize the custom domain in Firebase Auth (`gcloud alpha firebase auth providers enable ... --redirect-uris=...`).
+
+### Stop / Delete the Cloud Run Service
+If you ever want to take the service offline completely:
+```bash
+gcloud run services delete stockcat-web \
+  --project="$(gcloud config get project --quiet)" \
+  --region=us-east1 --quiet
+```
+If you mapped a `.cloud.run` domain, delete the mapping too:
+```bash
+gcloud alpha run domain-mappings delete \
+  --domain=<your-subdomain>.cloud.run \
+  --project="$(gcloud config get project --quiet)" \
+  --region=us-east1 --quiet
+```
+
+---
+
+## 2. Running Locally (Development / Personal Machine)
+
+```bash
+# Install Node dependencies & compile client bundle
+npm install
+npm run build
+
+# Start local server (listens on http://localhost:8080 by default)
+PORT=8080 npm start
+```
+> Always open `http://localhost:8080` (not `127.0.0.1`) when testing Google Sign-In locally.
+
+---
+
+## 3. Keeping Local SQLite CLI Sync Alongside the Web UI
+
+The Python CLI (`stockcat sync`, `stockcat sync-batch`, `stockcat report`, `stockcat screen`) remains completely independent and uses local SQLite (`./stockcat/data/stockcat.db`) by default:
+```bash
+pip install -e ".[dev]"
+stockcat sync --dataset weekly_price --source openapi --market all --store
+stockcat sync --dataset valuation --source openapi --market all --store
+stockcat screen --max-pe 18 --min-dividend-yield 3.5 --sort-by dividend_yield_pct
+```

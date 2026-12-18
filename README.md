@@ -70,6 +70,18 @@ stockcat screen \
 
 You can also run any command via `python3 -m stockcat ...` or `python3 main.py ...`.
 
+## Web Dashboard & Deployment
+
+StockCat includes a responsive web dashboard (`server.js` + `public/`) featuring a Taiwan stock screener, weekly price & valuation charts, personal watchlists/presets, and live TWSE/TPEx/FinMind sync:
+
+```bash
+npm install
+npm run build
+npm start   # http://localhost:8080
+```
+
+See [docs/DEPLOY.md](docs/DEPLOY.md) for step-by-step instructions to deploy to **Google Cloud Run (free Starter Tier)**, map a free `.cloud.run` custom URL, or stop/delete the service.
+
 ## Verification & Offline Unit Tests
 
 ```bash
