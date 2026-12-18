@@ -309,6 +309,32 @@ async function ensureSignedIn() {
 function renderAuthArea() {
   els.authArea.innerHTML = "";
   if (isLocalSqliteMode()) {
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = "btn btn-secondary btn-sm";
+    importBtn.textContent = "Import Python DB";
+    importBtn.title = "Import stocks, daily prices, valuations & financials from stockcat/data/stockcat.db";
+    importBtn.addEventListener("click", async () => {
+      const orig = importBtn.textContent;
+      importBtn.disabled = true;
+      importBtn.textContent = "Importing...";
+      try {
+        const resp = await fetch("/api/local/import-python-db", { method: "POST" });
+        const json = await resp.json();
+        if (!resp.ok) throw new Error(json.error || `HTTP ${resp.status}`);
+        showBanner(
+          `Imported ${json.importedCount} stocks (${json.withDailyPrices} daily prices, ${json.withFundamentals} full financials) from Python SQLite in ${json.durationMs}ms.`,
+        );
+        await loadStocks();
+      } catch (err) {
+        showBanner(`Import failed: ${err?.message || err}`, "error");
+      } finally {
+        importBtn.disabled = false;
+        importBtn.textContent = orig;
+      }
+    });
+    els.authArea.appendChild(importBtn);
+
     const pill = document.createElement("div");
     pill.className = "user-pill";
     pill.title = "Running locally with SQLite storage — watchlists, notes, presets, and synced stocks are saved to your local .db file.";

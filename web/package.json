@@ -7,7 +7,8 @@
   "scripts": {
     "build": "esbuild src/client.js --bundle --format=esm --minify --outfile=public/app.bundle.js",
     "start": "node server.js",
-    "start:local": "STORAGE=sqlite node server.js"
+    "start:local": "STORAGE=sqlite node server.js",
+    "import:python": "node scripts/import-python-sqlite.js"
   },
   "engines": {
     "node": ">=22.5.0"

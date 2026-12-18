@@ -84,12 +84,26 @@ Open **`http://localhost:8080`** in your browser.
 
 ---
 
-## 3. Keeping Local SQLite CLI Sync Alongside the Web UI
+## 3. Syncing Directly from Python SQLite (`stockcat/data/stockcat.db`)
 
-The Python CLI (`stockcat sync`, `stockcat sync-batch`, `stockcat report`, `stockcat screen`) remains at the repository root and uses local SQLite (`./stockcat/data/stockcat.db`) by default:
+For bulk-populating **all Taiwan stocks** locally on your MacBook:
+
+1. Sync Taiwan stocks into `stockcat/data/stockcat.db` from the repository root:
 ```bash
 pip install -e ".[dev]"
-stockcat sync --dataset weekly_price --source openapi --market all --store
+stockcat sync --dataset stock_symbol --source isin --market all --store
+stockcat sync --dataset daily_price --source openapi --market all --store
 stockcat sync --dataset valuation --source openapi --market all --store
-stockcat screen --max-pe 18 --min-dividend-yield 3.5 --sort-by dividend_yield_pct
+# Optional: sync full financial statements for specific symbols
+stockcat sync --dataset income_statement --source finmind --symbol 2330 --store
+stockcat sync --dataset balance_sheet --source finmind --symbol 2330 --store
+stockcat sync --dataset cash_flow --source finmind --symbol 2330 --store
+stockcat sync --dataset operating_revenue --source finmind --symbol 2330 --store
 ```
+
+2. Import `stockcat/data/stockcat.db` into the web dashboard's local SQLite (`web/data/stockcat-web.db`) using **any** of these three methods:
+   - **CLI command:** `cd web && npm run import:python` (or `node scripts/import-python-sqlite.js /custom/path/stockcat.db`)
+   - **One-click UI button:** Start `npm run start:local`, open `http://localhost:8080`, and click **`Import Python DB`** in the topbar.
+   - **Auto-import on startup:** `AUTO_IMPORT_PYTHON_DB=1 npm run start:local`
+
+> `stockcat/data/stockcat.db` is opened **read-only**, so importing never locks or modifies your Python database, and custom watchlists/notes/presets in `web/data/stockcat-web.db` are preserved.

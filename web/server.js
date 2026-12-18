@@ -13,9 +13,17 @@ import {
   getSeedStocks,
 } from "./src/seedData.js";
 import { createSqliteStore } from "./src/sqliteStore.js";
+import {
+  DEFAULT_PYTHON_SQLITE_PATH,
+  importFromPythonSqlite,
+} from "./src/pythonSqliteImporter.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const PYTHON_SQLITE_PATH = process.env.PYTHON_SQLITE_PATH
+  ? path.resolve(process.env.PYTHON_SQLITE_PATH)
+  : DEFAULT_PYTHON_SQLITE_PATH;
 
 const firebaseConfigPath = path.join(__dirname, "firebase-applet-config.json");
 const hasFirebaseConfig = fs.existsSync(firebaseConfigPath);
@@ -1029,7 +1037,7 @@ async function backfillDailyPricesFromFinMind(stocks) {
   const markAlreadyLive = [];
   const needFetch = [];
   for (const s of stocks) {
-    if (s.dailyPricesLive) continue;
+    if (s.dailyPricesLive || s.source === "python-sqlite") continue;
     if (Array.isArray(s.dailyPrices) && s.dailyPrices.length >= 200) {
       markAlreadyLive.push({ symbol: s.symbol, patch: { dailyPricesLive: true } });
     } else {
@@ -1184,6 +1192,13 @@ async function ensureStocksSeeded() {
       } catch (_err) {
         // Non-fatal: baseline daily series remains available
       }
+      if (USE_SQLITE && process.env.AUTO_IMPORT_PYTHON_DB === "1" && fs.existsSync(PYTHON_SQLITE_PATH)) {
+        try {
+          await importFromPythonSqlite({ pythonDbPath: PYTHON_SQLITE_PATH, stockStore });
+        } catch (err) {
+          console.warn("AUTO_IMPORT_PYTHON_DB failed:", err?.message || err);
+        }
+      }
     })().catch((err) => {
       seedPromise = null;
       throw err;
@@ -1202,6 +1217,7 @@ app.get("/api/config", (_req, res) => {
   res.json({
     storageMode: USE_SQLITE ? "sqlite" : "firestore",
     firebaseConfig: USE_SQLITE ? null : firebaseConfig,
+    pythonDbAvailable: USE_SQLITE ? fs.existsSync(PYTHON_SQLITE_PATH) : false,
   });
 });
 
@@ -1444,6 +1460,23 @@ if (USE_SQLITE && sqliteStore) {
     } catch (err) {
       console.error("DELETE /api/local/presets failed:", err);
       return res.status(500).json({ error: "Failed to delete local preset." });
+    }
+  });
+
+  app.post("/api/local/import-python-db", async (_req, res) => {
+    try {
+      await ensureStocksSeeded();
+      const summary = await importFromPythonSqlite({
+        pythonDbPath: PYTHON_SQLITE_PATH,
+        stockStore,
+      });
+      return res.json(summary);
+    } catch (err) {
+      console.error("POST /api/local/import-python-db failed:", err);
+      const status = err?.message?.includes("not found") ? 404 : 500;
+      return res.status(status).json({
+        error: err instanceof Error ? err.message : "Failed to import from Python SQLite database.",
+      });
     }
   });
 }
