@@ -1,32 +1,46 @@
-// Baseline Taiwan stock fundamental & weekly price/valuation records used to seed
+// Baseline Taiwan stock fundamental & daily price/valuation records used to seed
 // Firestore on first boot before live TWSE / TPEx / FinMind sync refreshes them.
 
-function buildWeeklySeries(endClose, low52w, high52w, weeks = 26) {
-  const series = [];
-  const baseDate = new Date("2026-12-11T00:00:00Z"); // Friday
-  const startPrice = Number((low52w + (high52w - low52w) * 0.35).toFixed(2));
-  for (let i = weeks - 1; i >= 0; i--) {
-    const tradeDate = new Date(baseDate.getTime() - i * 7 * 86400000);
-    const weekDate = new Date(tradeDate.getTime() - 4 * 86400000); // Monday
-    const progress = (weeks - 1 - i) / Math.max(weeks - 1, 1);
-    const wave = Math.sin(progress * Math.PI * 2.5) * (high52w - low52w) * 0.14;
-    let close = startPrice + (endClose - startPrice) * progress + wave;
-    if (i === 0) close = endClose;
-    close = Math.max(low52w, Math.min(high52w, Number(close.toFixed(2))));
-    const open = Number((close * (1 - 0.008 * Math.cos(i))).toFixed(2));
-    const high = Number(Math.min(high52w, Math.max(open, close) * 1.018).toFixed(2));
-    const low = Number(Math.max(low52w, Math.min(open, close) * 0.982).toFixed(2));
-    series.push({
-      weekDate: weekDate.toISOString().slice(0, 10),
-      tradeDate: tradeDate.toISOString().slice(0, 10),
+export function buildDailySeries(endClose, low52w, high52w, days = 180) {
+  const safeClose = Number.isFinite(Number(endClose)) && Number(endClose) > 0 ? Number(endClose) : 100;
+  const safeLow = Number.isFinite(Number(low52w)) && Number(low52w) > 0 ? Number(low52w) : safeClose * 0.78;
+  const safeHigh = Number.isFinite(Number(high52w)) && Number(high52w) > safeLow ? Number(high52w) : safeClose * 1.15;
+  const dates = [];
+  const cursor = new Date("2026-12-17T00:00:00Z");
+  while (dates.length < days) {
+    const dow = cursor.getUTCDay();
+    if (dow !== 0 && dow !== 6) {
+      dates.push(cursor.toISOString().slice(0, 10));
+    }
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
+  }
+  dates.reverse();
+
+  const startPrice = Number((safeLow + (safeHigh - safeLow) * 0.35).toFixed(2));
+  let prevClose = startPrice;
+  return dates.map((tradeDate, idx) => {
+    const progress = idx / Math.max(dates.length - 1, 1);
+    const wave =
+      Math.sin(progress * Math.PI * 3.2) * (safeHigh - safeLow) * 0.12 +
+      Math.cos(idx * 0.45) * (safeHigh - safeLow) * 0.025;
+    let close = startPrice + (safeClose - startPrice) * progress + wave;
+    if (idx === dates.length - 1) close = safeClose;
+    close = Math.max(safeLow, Math.min(safeHigh, Number(close.toFixed(2))));
+    const open = Number((prevClose * (1 + 0.003 * Math.cos(idx))).toFixed(2));
+    const high = Number(Math.min(safeHigh, Math.max(open, close) * 1.012).toFixed(2));
+    const low = Number(Math.max(safeLow, Math.min(open, close) * 0.988).toFixed(2));
+    const spread = Number((close - prevClose).toFixed(2));
+    prevClose = close;
+    return {
+      tradeDate,
       open,
       high,
       low,
       close,
-      volume: Math.round(12000000 + Math.abs(Math.sin(i + endClose)) * 28000000),
-    });
-  }
-  return series;
+      volume: Math.round(3500000 + Math.abs(Math.sin(idx + safeClose)) * 9000000),
+      spread,
+    };
+  });
 }
 
 export function enrichMonthlyRevenue(series) {
@@ -364,7 +378,7 @@ export function getSeedStocks() {
       ttmEps,
       latestCashDividend,
       dividendStreakYears,
-      weeklyPrices: buildWeeklySeries(closePrice, low52w, high52w),
+      dailyPrices: buildDailySeries(closePrice, low52w, high52w),
       monthlyRevenue,
       quarterlyFinancials: buildQuarters(grossMarginPct, operatingMarginPct, netMarginPct, ttmEps),
       dupont: buildDupontFromMetrics(netMarginPct, roePct, debtRatioPct),

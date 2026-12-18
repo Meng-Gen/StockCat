@@ -6,6 +6,7 @@ import { initializeApp as initializeAdminApp, getApps as getAdminApps } from "fi
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
 import {
+  buildDailySeries,
   buildDupontFromMetrics,
   buildExtendedAnalyticsFromMetrics,
   enrichMonthlyRevenue,
@@ -212,36 +213,47 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
   const market = marketMap[latestInfo?.type] || existingDoc?.market || "上市";
   const industry = latestInfo?.industry_category || existingDoc?.industry || "其他";
 
-  // Weekly OHLCV aggregation
-  const dailyNorm = rawPrices.map((r) => ({
-    date: String(r.date || "").slice(0, 10),
-    open: parseNum(r.open) ?? 0,
-    high: parseNum(r.max) ?? 0,
-    low: parseNum(r.min) ?? 0,
-    close: parseNum(r.close) ?? 0,
-    volume: parseNum(r.Trading_Volume) ?? 0,
-    spread: parseNum(r.spread) ?? 0,
+  // Daily OHLCV series (last ~250 trading days ≈ 1 year)
+  const dailyNorm = rawPrices
+    .map((r) => ({
+      date: String(r.date || "").slice(0, 10),
+      open: parseNum(r.open) ?? 0,
+      high: parseNum(r.max) ?? 0,
+      low: parseNum(r.min) ?? 0,
+      close: parseNum(r.close) ?? 0,
+      volume: parseNum(r.Trading_Volume) ?? 0,
+      spread: parseNum(r.spread) ?? 0,
+    }))
+    .filter((d) => d.date && d.close > 0)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const dailyPrices = dailyNorm.slice(-250).map((d) => ({
+    tradeDate: d.date,
+    open: d.open > 0 ? d.open : d.close,
+    high: d.high > 0 ? d.high : d.close,
+    low: d.low > 0 ? d.low : d.close,
+    close: d.close,
+    volume: d.volume,
+    spread: Number((d.spread ?? 0).toFixed(2)),
   }));
-  const weeklyAll = aggregateDailyToWeeklyPrices(dailyNorm);
-  const weeklyPrices = weeklyAll.slice(-52);
-  const latestBar = weeklyPrices[weeklyPrices.length - 1] || null;
+  const latestBar = dailyPrices[dailyPrices.length - 1] || null;
   const latestTradeDate = latestBar?.tradeDate || existingDoc?.latestTradeDate || now.toISOString().slice(0, 10);
   const closePrice = latestBar?.close ?? existingDoc?.closePrice ?? null;
   const spread = latestBar?.spread ?? existingDoc?.spread ?? null;
-  const high52w = weeklyPrices.length ? Math.max(...weeklyPrices.map((w) => w.high)) : (existingDoc?.high52w ?? null);
-  const low52w = weeklyPrices.length ? Math.min(...weeklyPrices.map((w) => w.low)) : (existingDoc?.low52w ?? null);
+  const high52w = dailyPrices.length ? Math.max(...dailyPrices.map((d) => d.high)) : (existingDoc?.high52w ?? null);
+  const low52w = dailyPrices.length ? Math.min(...dailyPrices.map((d) => d.low)) : (existingDoc?.low52w ?? null);
 
   let return1mPct = existingDoc?.return1mPct ?? null;
   let return3mPct = existingDoc?.return3mPct ?? null;
-  if (latestBar && weeklyPrices.length >= 2) {
+  if (latestBar && dailyPrices.length >= 2) {
     const latestMs = new Date(`${latestBar.tradeDate}T00:00:00Z`).getTime();
-    const prior1m = [...weeklyPrices].reverse().find((w) => new Date(`${w.tradeDate}T00:00:00Z`).getTime() <= latestMs - 28 * 86400000);
-    const prior3m = [...weeklyPrices].reverse().find((w) => new Date(`${w.tradeDate}T00:00:00Z`).getTime() <= latestMs - 84 * 86400000);
+    const prior1m = [...dailyPrices].reverse().find((d) => new Date(`${d.tradeDate}T00:00:00Z`).getTime() <= latestMs - 28 * 86400000);
+    const prior3m = [...dailyPrices].reverse().find((d) => new Date(`${d.tradeDate}T00:00:00Z`).getTime() <= latestMs - 84 * 86400000);
     if (prior1m) return1mPct = pctChange(closePrice, prior1m.close);
     if (prior3m) return3mPct = pctChange(closePrice, prior3m.close);
   }
 
-  // Latest weekly valuation (collapse to latest date in latest week)
+  // Latest daily valuation
   const sortedPer = [...rawPer].filter((r) => r.date).sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const latestPer = sortedPer[sortedPer.length - 1] || null;
   const peRatio = parseNum(latestPer?.PER) ?? existingDoc?.peRatio ?? null;
@@ -752,7 +764,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     ttmEps,
     latestCashDividend: latestDiv?.cashDividend ?? existingDoc?.latestCashDividend ?? null,
     dividendStreakYears: streak || existingDoc?.dividendStreakYears || 0,
-    weeklyPrices: weeklyPrices.length ? weeklyPrices : (existingDoc?.weeklyPrices || []),
+    dailyPrices: dailyPrices.length ? dailyPrices : (existingDoc?.dailyPrices || []),
     monthlyRevenue: monthlyRevenue.length ? monthlyRevenue : (existingDoc?.monthlyRevenue || []),
     quarterlyFinancials: quarterlyFinancials.length
       ? quarterlyFinancials.map(({ _netIncome, ...rest }) => rest)
@@ -872,32 +884,26 @@ async function refreshTrackedFromOpenApi(existingStocks) {
       updated.spread = p.spread;
       if (p.tradeDate) {
         updated.latestTradeDate = p.tradeDate;
-        const wk = weekStartIso(p.tradeDate);
-        const series = Array.isArray(stock.weeklyPrices) ? [...stock.weeklyPrices] : [];
-        const existingIdx = series.findIndex((b) => b.weekDate === wk);
+        const series = Array.isArray(stock.dailyPrices) ? [...stock.dailyPrices] : [];
+        const existingIdx = series.findIndex((b) => b.tradeDate === p.tradeDate);
         const newBar = {
-          weekDate: wk,
           tradeDate: p.tradeDate,
           open: p.open,
           high: p.high,
           low: p.low,
           close: p.close,
           volume: p.volume,
+          spread: p.spread,
         };
         if (existingIdx >= 0) {
-          series[existingIdx] = {
-            ...series[existingIdx],
-            tradeDate: p.tradeDate,
-            high: Math.max(series[existingIdx].high || p.high, p.high),
-            low: Math.min(series[existingIdx].low || p.low, p.low),
-            close: p.close,
-          };
+          series[existingIdx] = newBar;
         } else {
           series.push(newBar);
         }
-        updated.weeklyPrices = series.slice(-52);
-        updated.high52w = Math.max(...updated.weeklyPrices.map((b) => b.high));
-        updated.low52w = Math.min(...updated.weeklyPrices.map((b) => b.low));
+        series.sort((a, b) => String(a.tradeDate).localeCompare(String(b.tradeDate)));
+        updated.dailyPrices = series.slice(-250);
+        updated.high52w = Math.max(...updated.dailyPrices.map((b) => b.high));
+        updated.low52w = Math.min(...updated.dailyPrices.map((b) => b.low));
       }
     }
     if (v) {
@@ -952,12 +958,58 @@ async function ensureStocksSeeded() {
           );
         }
 
+        const missingDailyDocs = snap.docs.filter((d) => !d.data().dailyPrices?.length);
+        const liveDailyBySym = new Map();
+        if (missingDailyDocs.length) {
+          const startDaily = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
+          await Promise.allSettled(
+            missingDailyDocs.map(async (d) => {
+              const sym = d.data().symbol || d.id;
+              const raw = await fetchFinMindDataset("TaiwanStockPrice", sym, startDaily);
+              const bars = raw
+                .map((r) => ({
+                  tradeDate: String(r.date || "").slice(0, 10),
+                  open: parseNum(r.open) ?? 0,
+                  high: parseNum(r.max) ?? 0,
+                  low: parseNum(r.min) ?? 0,
+                  close: parseNum(r.close) ?? 0,
+                  volume: parseNum(r.Trading_Volume) ?? 0,
+                  spread: Number((parseNum(r.spread) ?? 0).toFixed(2)),
+                }))
+                .filter((b) => b.tradeDate && b.close > 0)
+                .sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))
+                .slice(-250)
+                .map((b) => ({
+                  ...b,
+                  open: b.open > 0 ? b.open : b.close,
+                  high: b.high > 0 ? b.high : b.close,
+                  low: b.low > 0 ? b.low : b.close,
+                }));
+              if (bars.length) liveDailyBySym.set(sym, bars);
+            }),
+          );
+        }
+
         const toBackfill = [];
         for (const docSnap of snap.docs) {
           const data = docSnap.data();
           const patch = {};
           if (!data.dupont || (!data.dupont.quarterly?.length && !data.dupont.yearly?.length)) {
             patch.dupont = buildDupontFromMetrics(data.netMarginPct, data.roePct, data.debtRatioPct);
+          }
+          if (!data.dailyPrices?.length) {
+            const liveBars = liveDailyBySym.get(data.symbol);
+            if (liveBars?.length) {
+              patch.dailyPrices = liveBars;
+              const lastBar = liveBars[liveBars.length - 1];
+              patch.latestTradeDate = lastBar.tradeDate;
+              patch.closePrice = lastBar.close;
+              patch.spread = lastBar.spread;
+              patch.high52w = Math.max(...liveBars.map((b) => b.high));
+              patch.low52w = Math.min(...liveBars.map((b) => b.low));
+            } else {
+              patch.dailyPrices = buildDailySeries(data.closePrice, data.low52w, data.high52w);
+            }
           }
           const needsExtended =
             !data.financialStructure?.length ||

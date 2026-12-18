@@ -5,20 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0b1120" />
   <title>StockCat — Taiwan Stock Screener &amp; Fundamentals</title>
-  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=3" />
-  <link rel="icon" href="/favicon.ico?v=3" sizes="any" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
-  <link rel="manifest" href="/site.webmanifest?v=3" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=4" />
+  <link rel="icon" href="/favicon.ico?v=4" sizes="any" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4" />
+  <link rel="manifest" href="/site.webmanifest?v=4" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body class="palette-tw">
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <img src="/icon-192.png?v=3" alt="StockCat" class="brand-mark" width="40" height="40" />
+        <img src="/icon-192.png?v=4" alt="StockCat" class="brand-mark" width="40" height="40" />
         <div>
           <h1>StockCat</h1>
-          <p class="brand-sub">TWSE &amp; TPEx Screener &amp; Weekly Valuation</p>
+          <p class="brand-sub">TWSE &amp; TPEx Screener &amp; Daily Valuation</p>
         </div>
       </div>
 
@@ -27,7 +27,7 @@
           <input id="searchInput" type="search" placeholder="Search symbol or name (e.g. 2330, 台積電)..." autocomplete="off" />
         </div>
 
-        <form id="syncForm" class="sync-form" title="Fetch latest weekly price, valuation, revenue &amp; financials for any TWSE/TPEx stock">
+        <form id="syncForm" class="sync-form" title="Fetch latest daily price, valuation, revenue &amp; financials for any TWSE/TPEx stock">
           <input id="syncSymbolInput" type="text" maxlength="10" placeholder="Sync ticker (e.g. 3231)" aria-label="Ticker to sync" />
           <button id="syncBtn" type="submit" class="btn btn-secondary">Sync</button>
         </form>
@@ -252,9 +252,22 @@
                   <button type="button" class="tab" data-chart="eval" title="5 Earnings-Quality Warning Indices (Inventory, Receivable, Gross Profit, SGA, Payable)">Evaluation Index</button>
                   <button type="button" class="tab" data-chart="capital" title="Paid-in Capital Formation: SPO, Cap. Earnings, Cap. Reserve &amp; Others">Capital Structure</button>
                   <button type="button" class="tab" data-chart="strategy" title="Investment Strategy: External Shareholder ROE &amp; Expected Buy/Sell Price Range">Expected Price</button>
-                  <button type="button" class="tab" data-chart="margins">Margins</button>
-                  <button type="button" class="tab" data-chart="dividends">Dividends</button>
-                  <button type="button" class="tab" data-chart="weekly">Weekly Price</button>
+                  <button type="button" class="tab" data-chart="daily">Daily Price</button>
+                  <button type="button" class="tab hidden" data-chart="margins" data-optional-chart="margins">Margins</button>
+                  <button type="button" class="tab hidden" data-chart="dividends" data-optional-chart="dividends">Dividends</button>
+                  <div id="chartMoreWrap" class="chart-more-wrap">
+                    <button id="chartMoreBtn" type="button" class="tab tab-more" aria-expanded="false" aria-haspopup="true" title="Show or hide optional charts (Margins, Dividends)">+ More ▾</button>
+                    <div id="chartMoreMenu" class="chart-more-menu hidden" role="menu">
+                      <label class="chart-more-item">
+                        <input type="checkbox" data-toggle-chart="margins" />
+                        <span>Margins</span>
+                      </label>
+                      <label class="chart-more-item">
+                        <input type="checkbox" data-toggle-chart="dividends" />
+                        <span>Dividends</span>
+                      </label>
+                    </div>
+                  </div>
                 </div>
                 <div id="dupontControls" class="dupont-controls hidden">
                   <div id="dupontFormula" class="dupont-formula">—</div>
@@ -274,6 +287,12 @@
                   <div id="strategyModeToggle" class="dupont-period-toggle hidden" role="group" aria-label="Expected price view">
                     <button type="button" class="period-btn active" data-strat-mode="price">Price Range</button>
                     <button type="button" class="period-btn" data-strat-mode="roe">Expected ROE %</button>
+                  </div>
+                  <div id="dailyRangeToggle" class="dupont-period-toggle hidden" role="group" aria-label="Daily price range">
+                    <button type="button" class="period-btn" data-daily-range="1m">1M</button>
+                    <button type="button" class="period-btn" data-daily-range="3m">3M</button>
+                    <button type="button" class="period-btn active" data-daily-range="6m">6M</button>
+                    <button type="button" class="period-btn" data-daily-range="1y">1Y</button>
                   </div>
                 </div>
                 <div class="chart-canvas-wrap">

@@ -66,15 +66,43 @@ function handleFirestoreError(error, operationType, path) {
 }
 
 // ── App State ────────────────────────────────────────────────────────────────
+const OPTIONAL_CHART_IDS = ["margins", "dividends"];
+const OPTIONAL_CHARTS_STORAGE_KEY = "stockcat.optionalCharts";
+
+function loadOptionalCharts() {
+  try {
+    const raw = window.localStorage.getItem(OPTIONAL_CHARTS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((id) => OPTIONAL_CHART_IDS.includes(id)));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveOptionalCharts() {
+  try {
+    window.localStorage.setItem(
+      OPTIONAL_CHARTS_STORAGE_KEY,
+      JSON.stringify([...state.optionalCharts]),
+    );
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
+
 const state = {
   stocks: [],
   filtered: [],
   selectedSymbol: null,
   activeChart: "dupont",
+  optionalCharts: loadOptionalCharts(),
   dupontPeriod: "quarterly",
   revenueMode: "ma",
   capitalMode: "pct",
   strategyMode: "price",
+  dailyRange: "6m",
   sidebarExpanded: false,
   sidebarPinned: false,
   watchlistOnly: false,
@@ -150,12 +178,16 @@ const els = {
   tileOpm: document.getElementById("tileOpm"),
   tileDebt: document.getElementById("tileDebt"),
   tileDiv: document.getElementById("tileDiv"),
+  chartMoreWrap: document.getElementById("chartMoreWrap"),
+  chartMoreBtn: document.getElementById("chartMoreBtn"),
+  chartMoreMenu: document.getElementById("chartMoreMenu"),
   dupontControls: document.getElementById("dupontControls"),
   dupontFormula: document.getElementById("dupontFormula"),
   dupontPeriodToggle: document.getElementById("dupontPeriodToggle"),
   revenueModeToggle: document.getElementById("revenueModeToggle"),
   capitalModeToggle: document.getElementById("capitalModeToggle"),
   strategyModeToggle: document.getElementById("strategyModeToggle"),
+  dailyRangeToggle: document.getElementById("dailyRangeToggle"),
   detailChartCanvas: document.getElementById("detailChart"),
   chartLegendTip: document.getElementById("chartLegendTip"),
   thesisForm: document.getElementById("thesisForm"),
@@ -615,7 +647,7 @@ function renderDetail() {
   els.detailClose.textContent = fmtNum(stock.closePrice);
   els.detailClose.className = `detail-price ${signClass(stock.spread)}`;
   els.detailSpread.textContent = stock.spread !== null && stock.spread !== undefined
-    ? `${fmtSigned(stock.spread)} TWD (weekly)`
+    ? `${fmtSigned(stock.spread)} TWD (daily)`
     : "—";
   els.detailSpread.className = `detail-spread ${signClass(stock.spread)}`;
 
@@ -846,9 +878,9 @@ const SERIES_EXPLANATIONS = {
     short: "Annual stock payout per share (TWD par)",
     full: "Annual Stock Dividend distributed per share (TWD par value; 1.0 = 100 bonus shares per 1,000 shares).",
   },
-  "Weekly Close (TWD)": {
-    short: "Last trading day close of each week",
-    full: "Weekly closing share price in TWD (last trading day of each week).",
+  "Daily Close (TWD)": {
+    short: "Daily closing share price",
+    full: "Daily closing share price in TWD for each trading day.",
   },
   "Inventory Index (%)": {
     short: "Inventory Growth − Revenue Growth",
@@ -946,13 +978,14 @@ function renderChart(stock) {
   const active = state.activeChart;
   const showInfoBar = [
     "dupont", "structure", "liquidity", "nonop", "revenue",
-    "cashflow", "ccc", "eval", "capital", "strategy",
+    "cashflow", "ccc", "eval", "capital", "strategy", "daily",
   ].includes(active);
   els.dupontControls.classList.toggle("hidden", !showInfoBar);
   if (els.dupontPeriodToggle) els.dupontPeriodToggle.classList.toggle("hidden", active !== "dupont");
   if (els.revenueModeToggle) els.revenueModeToggle.classList.toggle("hidden", active !== "revenue");
   if (els.capitalModeToggle) els.capitalModeToggle.classList.toggle("hidden", active !== "capital");
   if (els.strategyModeToggle) els.strategyModeToggle.classList.toggle("hidden", active !== "strategy");
+  if (els.dailyRangeToggle) els.dailyRangeToggle.classList.toggle("hidden", active !== "daily");
 
   const ctx = els.detailChartCanvas.getContext("2d");
   const commonScales = {
@@ -1735,7 +1768,7 @@ function renderChart(stock) {
     const yearly = strat?.yearly || [];
     if (strat && yearly.length) {
       els.dupontFormula.innerHTML =
-        `${tip("Current", "Latest weekly closing price in TWD")} <strong>${fmtNum(stock.closePrice)}</strong> · ` +
+        `${tip("Current", "Latest daily closing price in TWD")} <strong>${fmtNum(stock.closePrice)}</strong> · ` +
         `${tip("Expected Low (Buy)", "Target Buy Price = (Latest ROE / Avg. Low Expected ROE) × Latest Book Value")} <strong>${fmtNum(strat.expectedLow)}</strong> · ` +
         `${tip("Expected High (Sell)", "Target Sell Price = (Latest ROE / Avg. High Expected ROE) × Latest Book Value")} <strong>${fmtNum(strat.expectedHigh)}</strong> · ` +
         `${tip("BVPS", "Latest Book Value per Share (Equity / Shares) in TWD")} <strong>${fmtNum(strat.latestBookValue)}</strong> · ` +
@@ -1908,26 +1941,57 @@ function renderChart(stock) {
         plugins: [makeGuidesPlugin(guides)],
       });
     }
-  } else if (active === "weekly") {
-    const series = stock.weeklyPrices || [];
+  } else if (active === "daily") {
+    const allDays = stock.dailyPrices?.length ? stock.dailyPrices : (stock.weeklyPrices || []);
+    const rangeCounts = { "1m": 22, "3m": 66, "6m": 130, "1y": 250 };
+    const limit = rangeCounts[state.dailyRange] || 130;
+    const series = allDays.slice(-limit);
+    const latest = series[series.length - 1];
+    els.dupontFormula.innerHTML = latest
+      ? `${tip("Close", "Daily closing price in TWD")} <strong>${fmtNum(latest.close)}</strong> · ` +
+        `${tip("Change", "Daily price change vs. previous trading day")} <strong>${fmtSigned(latest.spread)}</strong> · ` +
+        `${tip("Open", "Daily opening price")} <strong>${fmtNum(latest.open)}</strong> · ` +
+        `${tip("High", "Intraday high price")} <strong>${fmtNum(latest.high)}</strong> · ` +
+        `${tip("Low", "Intraday low price")} <strong>${fmtNum(latest.low)}</strong> (${latest.tradeDate || latest.weekDate})`
+      : "No daily price data yet — click Sync Live Data.";
+
+    const dotRadius = series.length <= 30 ? 5 : series.length <= 75 ? 4 : series.length <= 140 ? 3 : 2.2;
     state.chartInstance = new Chart(ctx, {
       type: "line",
       data: {
-        labels: series.map((w) => w.tradeDate || w.weekDate),
+        labels: series.map((d) => d.tradeDate || d.weekDate),
         datasets: [
           {
-            label: "Weekly Close (TWD)",
-            data: series.map((w) => w.close),
+            label: "Daily Close (TWD)",
+            data: series.map((d) => d.close),
             borderColor: "#38bdf8",
-            backgroundColor: "rgba(56, 189, 248, 0.16)",
+            backgroundColor: "rgba(56, 189, 248, 0.14)",
             fill: true,
             tension: 0,
-            pointRadius: 4,
-            pointHoverRadius: 6.5,
+            pointRadius: dotRadius,
+            pointHoverRadius: Math.max(6.5, dotRadius + 2.5),
           },
         ],
       },
-      options: { responsive: true, maintainAspectRatio: false, scales: commonScales, plugins: commonPlugins },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        scales: {
+          x: { ...commonScales.x, ticks: { color: "#94a3b8", maxTicksLimit: 12 } },
+          y: {
+            ...commonScales.y,
+            title: { display: true, text: "Price (TWD)", color: "#94a3b8", font: { size: 10 } },
+          },
+        },
+        plugins: buildChartPlugins({
+          labelFormatter: (item) => {
+            const bar = series[item.dataIndex];
+            if (!bar) return `Daily Close: ${fmtNum(item.parsed.y)}`;
+            return `Close: ${fmtNum(bar.close)} (O ${fmtNum(bar.open)} · H ${fmtNum(bar.high)} · L ${fmtNum(bar.low)})`;
+          },
+        }),
+      },
     });
   } else if (active === "margins") {
     const q = stock.quarterlyFinancials || [];
@@ -2128,7 +2192,7 @@ async function triggerSync(body, buttonEl) {
     }
     if (json.stock) {
       state.selectedSymbol = json.stock.symbol;
-      showBanner(`Synced live weekly price, valuation & fundamentals for ${json.stock.symbol} ${json.stock.name}.`);
+      showBanner(`Synced live daily price, valuation & fundamentals for ${json.stock.symbol} ${json.stock.name}.`);
     } else {
       showBanner(`Refreshed ${json.updatedCount ?? 0} tracked stocks with latest TWSE/TPEx quotes.`);
     }
@@ -2200,15 +2264,76 @@ els.builtInPresets.addEventListener("click", (e) => {
   if (preset === "growth") setFilters({ market: "all", minRevYoy: 20 });
 });
 
-document.querySelectorAll(".chart-tabs .tab").forEach((tab) => {
+function setActiveChartTab(chartId) {
+  document.querySelectorAll(".chart-tabs .tab[data-chart]").forEach((t) => {
+    t.classList.toggle("active", t.dataset.chart === chartId);
+  });
+  state.activeChart = chartId;
+  const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
+  if (stock) renderChart(stock);
+}
+
+function setChartMoreOpen(open) {
+  if (!els.chartMoreMenu || !els.chartMoreBtn) return;
+  const isOpen = Boolean(open);
+  els.chartMoreMenu.classList.toggle("hidden", !isOpen);
+  els.chartMoreBtn.setAttribute("aria-expanded", String(isOpen));
+}
+
+function syncOptionalChartTabs() {
+  document.querySelectorAll(".chart-tabs .tab[data-optional-chart]").forEach((tab) => {
+    const id = tab.dataset.optionalChart;
+    tab.classList.toggle("hidden", !state.optionalCharts.has(id));
+  });
+  if (els.chartMoreMenu) {
+    els.chartMoreMenu.querySelectorAll("input[data-toggle-chart]").forEach((cb) => {
+      cb.checked = state.optionalCharts.has(cb.dataset.toggleChart);
+    });
+  }
+  if (els.chartMoreBtn) {
+    const count = state.optionalCharts.size;
+    els.chartMoreBtn.textContent = count > 0 ? `+ More (${count}) ▾` : "+ More ▾";
+    els.chartMoreBtn.classList.toggle("has-selected", count > 0);
+  }
+  if (OPTIONAL_CHART_IDS.includes(state.activeChart) && !state.optionalCharts.has(state.activeChart)) {
+    setActiveChartTab("dupont");
+  }
+}
+
+document.querySelectorAll(".chart-tabs .tab[data-chart]").forEach((tab) => {
   tab.addEventListener("click", () => {
-    document.querySelectorAll(".chart-tabs .tab").forEach((t) => t.classList.remove("active"));
-    tab.classList.add("active");
-    state.activeChart = tab.dataset.chart;
-    const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
-    if (stock) renderChart(stock);
+    setActiveChartTab(tab.dataset.chart);
   });
 });
+
+if (els.chartMoreBtn && els.chartMoreMenu) {
+  els.chartMoreBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setChartMoreOpen(els.chartMoreMenu.classList.contains("hidden"));
+  });
+
+  els.chartMoreMenu.addEventListener("click", (e) => {
+    e.stopPropagation();
+  });
+
+  els.chartMoreMenu.querySelectorAll("input[data-toggle-chart]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const id = cb.dataset.toggleChart;
+      if (cb.checked) {
+        state.optionalCharts.add(id);
+        saveOptionalCharts();
+        syncOptionalChartTabs();
+        setActiveChartTab(id);
+      } else {
+        state.optionalCharts.delete(id);
+        saveOptionalCharts();
+        syncOptionalChartTabs();
+      }
+    });
+  });
+
+  document.addEventListener("click", () => setChartMoreOpen(false));
+}
 
 document.querySelectorAll("#dupontPeriodToggle .period-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -2245,6 +2370,16 @@ document.querySelectorAll("#strategyModeToggle .period-btn").forEach((btn) => {
     document.querySelectorAll("#strategyModeToggle .period-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     state.strategyMode = btn.dataset.stratMode;
+    const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
+    if (stock) renderChart(stock);
+  });
+});
+
+document.querySelectorAll("#dailyRangeToggle .period-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#dailyRangeToggle .period-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.dailyRange = btn.dataset.dailyRange;
     const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
     if (stock) renderChart(stock);
   });
@@ -2324,7 +2459,9 @@ document.addEventListener("keydown", (e) => {
   }
 
   if (e.key === "Escape") {
-    if (state.sidebarExpanded) {
+    if (els.chartMoreMenu && !els.chartMoreMenu.classList.contains("hidden")) {
+      setChartMoreOpen(false);
+    } else if (state.sidebarExpanded) {
       setSidebarExpanded(false);
     } else if (isEditableTarget(document.activeElement)) {
       document.activeElement.blur();
@@ -2366,6 +2503,7 @@ els.colorToggleBtn.addEventListener("click", () => {
 els.detailChartCanvas.addEventListener("mouseleave", hideLegendTip);
 
 // Boot
+syncOptionalChartTabs();
 setSidebarExpanded(false);
 renderAuthArea();
 loadStocks();

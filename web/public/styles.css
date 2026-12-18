@@ -70,7 +70,7 @@ body {
 .brand-mark {
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: 22.5%;
   object-fit: cover;
   display: block;
   border: 1.5px solid rgba(56, 189, 248, 0.45);
@@ -963,6 +963,70 @@ body {
   background: var(--accent);
   color: #0b1120;
   border-color: var(--accent);
+}
+
+.chart-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.tab-more {
+  background: transparent;
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.tab-more:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.tab-more.has-selected {
+  border-style: solid;
+  border-color: rgba(56, 189, 248, 0.55);
+  color: var(--accent);
+}
+
+.chart-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 156px;
+  background: #020617;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chart-more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.chart-more-item:hover {
+  background: var(--surface-2);
+}
+
+.chart-more-item input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
 }
 
 .dupont-controls {
