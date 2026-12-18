@@ -74,6 +74,7 @@ const state = {
   dupontPeriod: "quarterly",
   revenueMode: "ma",
   capitalMode: "pct",
+  strategyMode: "price",
   sidebarExpanded: false,
   sidebarPinned: false,
   watchlistOnly: false,
@@ -154,6 +155,7 @@ const els = {
   dupontPeriodToggle: document.getElementById("dupontPeriodToggle"),
   revenueModeToggle: document.getElementById("revenueModeToggle"),
   capitalModeToggle: document.getElementById("capitalModeToggle"),
+  strategyModeToggle: document.getElementById("strategyModeToggle"),
   detailChartCanvas: document.getElementById("detailChart"),
   chartLegendTip: document.getElementById("chartLegendTip"),
   thesisForm: document.getElementById("thesisForm"),
@@ -848,6 +850,46 @@ const SERIES_EXPLANATIONS = {
     short: "Last trading day close of each week",
     full: "Weekly closing share price in TWD (last trading day of each week).",
   },
+  "Inventory Index (%)": {
+    short: "Inventory Growth − Revenue Growth",
+    full: "Inventory Growth minus Revenue Growth (vs. prior 1–2yr same-quarter avg). ≤ 0% is healthy; > 0% warns inventory is piling up faster than sales.",
+  },
+  "Receivable Index (%)": {
+    short: "Receivables Growth − Revenue Growth",
+    full: "Receivables Growth minus Revenue Growth (vs. prior 1–2yr same-quarter avg). ≤ 0% is healthy; > 0% warns customer collections are lagging sales.",
+  },
+  "Gross Profit Index (%)": {
+    short: "Revenue Growth − Gross Profit Growth",
+    full: "Revenue Growth minus Gross Profit Growth (vs. prior 1–2yr same-quarter avg). ≤ 0% is healthy; > 0% warns of margin compression.",
+  },
+  "SGA Index (%)": {
+    short: "Operating Expense Growth − Revenue Growth",
+    full: "Operating Expense (SG&A) Growth minus Revenue Growth (vs. prior 1–2yr same-quarter avg). ≤ 0% is healthy; > 0% warns expenses are outpacing sales.",
+  },
+  "Payable Index (%)": {
+    short: "Revenue Growth − Payables Growth",
+    full: "Revenue Growth minus Payables Growth (vs. prior 1–2yr same-quarter avg). ≤ 0% is healthy; > 0% warns supplier credit terms may be tightening.",
+  },
+  "Yearly High–Low Range (TWD)": {
+    short: "Annual trading price band",
+    full: "Actual yearly Low-to-High share price trading range in TWD.",
+  },
+  "Yearly High (TWD)": {
+    short: "Highest share price of the year",
+    full: "Highest daily share price recorded during the calendar year (TWD).",
+  },
+  "Yearly Low (TWD)": {
+    short: "Lowest share price of the year",
+    full: "Lowest daily share price recorded during the calendar year (TWD).",
+  },
+  "High Expected ROE (%)": {
+    short: "External ROE at yearly high price",
+    full: "Implied External Shareholder ROE at the yearly high price = (ROE × Book Value) / Yearly High Price.",
+  },
+  "Low Expected ROE (%)": {
+    short: "External ROE at yearly low price",
+    full: "Implied External Shareholder ROE at the yearly low price = (ROE × Book Value) / Yearly Low Price.",
+  },
 };
 
 function hideLegendTip() {
@@ -902,11 +944,15 @@ function renderChart(stock) {
   }
 
   const active = state.activeChart;
-  const showInfoBar = ["dupont", "structure", "liquidity", "nonop", "revenue", "cashflow", "ccc", "capital"].includes(active);
+  const showInfoBar = [
+    "dupont", "structure", "liquidity", "nonop", "revenue",
+    "cashflow", "ccc", "eval", "capital", "strategy",
+  ].includes(active);
   els.dupontControls.classList.toggle("hidden", !showInfoBar);
   if (els.dupontPeriodToggle) els.dupontPeriodToggle.classList.toggle("hidden", active !== "dupont");
   if (els.revenueModeToggle) els.revenueModeToggle.classList.toggle("hidden", active !== "revenue");
   if (els.capitalModeToggle) els.capitalModeToggle.classList.toggle("hidden", active !== "capital");
+  if (els.strategyModeToggle) els.strategyModeToggle.classList.toggle("hidden", active !== "strategy");
 
   const ctx = els.detailChartCanvas.getContext("2d");
   const commonScales = {
@@ -1565,6 +1611,269 @@ function renderChart(stock) {
         },
       },
     });
+  } else if (active === "eval") {
+    const series = stock.evaluationIndex || [];
+    const latest = series[series.length - 1];
+    if (latest) {
+      const vals = [
+        latest.inventoryIndex,
+        latest.receivableIndex,
+        latest.grossProfitIndex,
+        latest.sgaIndex,
+        latest.payableIndex,
+      ].filter((v) => v !== null && v !== undefined);
+      const healthyCount = vals.filter((v) => v <= 0).length;
+      els.dupontFormula.innerHTML =
+        `${tip("Healthy", "Indices ≤ 0% are healthy; > 0% flag potential earnings-quality warnings")} <strong>${healthyCount}/${vals.length}</strong> · ` +
+        `${tip("Inv", "Inventory Index = Inventory Growth − Revenue Growth (vs. prior 1–2yr same-quarter avg)")} <strong>${fmtSigned(latest.inventoryIndex, "%")}</strong> · ` +
+        `${tip("Rec", "Receivable Index = Receivables Growth − Revenue Growth")} <strong>${fmtSigned(latest.receivableIndex, "%")}</strong> · ` +
+        `${tip("GP", "Gross Profit Index = Revenue Growth − Gross Profit Growth")} <strong>${fmtSigned(latest.grossProfitIndex, "%")}</strong> · ` +
+        `${tip("SGA", "SGA Index = Operating Expense Growth − Revenue Growth")} <strong>${fmtSigned(latest.sgaIndex, "%")}</strong> · ` +
+        `${tip("Pay", "Payable Index = Revenue Growth − Payables Growth")} <strong>${fmtSigned(latest.payableIndex, "%")}</strong> (${latest.date})`;
+    } else {
+      els.dupontFormula.textContent = "No Evaluation Index data yet — click Sync Live Data.";
+    }
+
+    state.chartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: series.map((d) => d.date),
+        datasets: [
+          {
+            label: "Inventory Index (%)",
+            data: series.map((d) => d.inventoryIndex),
+            borderColor: "#fbbf24",
+            backgroundColor: "#fbbf24",
+            tension: 0.2,
+            pointRadius: 3.5,
+          },
+          {
+            label: "Receivable Index (%)",
+            data: series.map((d) => d.receivableIndex),
+            borderColor: "#f472b6",
+            backgroundColor: "#f472b6",
+            tension: 0.2,
+            pointRadius: 3.5,
+          },
+          {
+            label: "Gross Profit Index (%)",
+            data: series.map((d) => d.grossProfitIndex),
+            borderColor: "#38bdf8",
+            backgroundColor: "#38bdf8",
+            tension: 0.2,
+            pointRadius: 3.5,
+          },
+          {
+            label: "SGA Index (%)",
+            data: series.map((d) => d.sgaIndex),
+            borderColor: "#a78bfa",
+            backgroundColor: "#a78bfa",
+            borderDash: [5, 3],
+            tension: 0.2,
+            pointRadius: 3.5,
+          },
+          {
+            label: "Payable Index (%)",
+            data: series.map((d) => d.payableIndex),
+            borderColor: "#34d399",
+            backgroundColor: "#34d399",
+            borderDash: [3, 3],
+            tension: 0.2,
+            pointRadius: 3.5,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: buildChartPlugins({
+          labelFormatter: (item) => `${item.dataset.label}: ${fmtSigned(item.parsed.y, "%")}`,
+        }),
+        scales: {
+          x: commonScales.x,
+          y: {
+            ticks: { color: "#94a3b8", callback: (v) => `${v}%` },
+            grid: { color: "rgba(148,163,184,0.1)" },
+            title: { display: true, text: "Index (% — ≤ 0% Healthy, > 0% Warning)", color: "#94a3b8", font: { size: 10 } },
+          },
+        },
+      },
+      plugins: [makeGuidesPlugin([{ value: 0, color: "rgba(248, 113, 113, 0.7)", label: "0% warning threshold" }])],
+    });
+  } else if (active === "strategy") {
+    const strat = stock.expectedPriceRange || null;
+    const yearly = strat?.yearly || [];
+    if (strat && yearly.length) {
+      els.dupontFormula.innerHTML =
+        `${tip("Current", "Latest weekly closing price in TWD")} <strong>${fmtNum(stock.closePrice)}</strong> · ` +
+        `${tip("Expected Low (Buy)", "Target Buy Price = (Latest ROE / Avg. Low Expected ROE) × Latest Book Value")} <strong>${fmtNum(strat.expectedLow)}</strong> · ` +
+        `${tip("Expected High (Sell)", "Target Sell Price = (Latest ROE / Avg. High Expected ROE) × Latest Book Value")} <strong>${fmtNum(strat.expectedHigh)}</strong> · ` +
+        `${tip("BVPS", "Latest Book Value per Share (Equity / Shares) in TWD")} <strong>${fmtNum(strat.latestBookValue)}</strong> · ` +
+        `${tip("ROE", "Latest Annual / TTM Return on Equity used for projection")} <strong>${fmtNum(strat.latestRoePct, "%")}</strong>`;
+    } else {
+      els.dupontFormula.textContent = "No Expected Price Range data yet — click Sync Live Data.";
+    }
+
+    if (state.strategyMode === "roe") {
+      const guides = [];
+      if (strat?.avgLowExpectedRoePct) {
+        guides.push({
+          value: strat.avgLowExpectedRoePct,
+          color: "rgba(52, 211, 153, 0.75)",
+          label: `Avg Low Exp. ROE ${fmtNum(strat.avgLowExpectedRoePct, "%")}`,
+        });
+      }
+      if (strat?.avgHighExpectedRoePct) {
+        guides.push({
+          value: strat.avgHighExpectedRoePct,
+          color: "rgba(248, 113, 113, 0.75)",
+          label: `Avg High Exp. ROE ${fmtNum(strat.avgHighExpectedRoePct, "%")}`,
+        });
+      }
+      state.chartInstance = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: yearly.map((d) => String(d.year)),
+          datasets: [
+            {
+              label: "ROE (%)",
+              data: yearly.map((d) => d.roePct),
+              borderColor: "#38bdf8",
+              backgroundColor: "#38bdf8",
+              tension: 0.2,
+              pointRadius: 4,
+            },
+            {
+              label: "Low Expected ROE (%)",
+              data: yearly.map((d) => d.lowExpectedRoePct),
+              borderColor: "#34d399",
+              backgroundColor: "#34d399",
+              tension: 0.2,
+              pointRadius: 4,
+            },
+            {
+              label: "High Expected ROE (%)",
+              data: yearly.map((d) => d.highExpectedRoePct),
+              borderColor: "#f87171",
+              backgroundColor: "#f87171",
+              tension: 0.2,
+              pointRadius: 4,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: buildChartPlugins({
+            labelFormatter: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y, "%")}`,
+          }),
+          scales: {
+            x: commonScales.x,
+            y: {
+              suggestedMin: 0,
+              ticks: { color: "#94a3b8", callback: (v) => `${v}%` },
+              grid: { color: "rgba(148,163,184,0.1)" },
+              title: { display: true, text: "ROE / External Expected ROE (%)", color: "#94a3b8", font: { size: 10 } },
+            },
+          },
+        },
+        plugins: [makeGuidesPlugin(guides)],
+      });
+    } else {
+      const guides = [];
+      if (strat?.expectedHigh) {
+        guides.push({
+          value: strat.expectedHigh,
+          color: "rgba(248, 113, 113, 0.85)",
+          label: `Expected High (Sell) ${fmtNum(strat.expectedHigh)}`,
+        });
+      }
+      if (stock.closePrice) {
+        guides.push({
+          value: stock.closePrice,
+          color: "rgba(56, 189, 248, 0.8)",
+          label: `Current ${fmtNum(stock.closePrice)}`,
+        });
+      }
+      if (strat?.expectedLow) {
+        guides.push({
+          value: strat.expectedLow,
+          color: "rgba(52, 211, 153, 0.85)",
+          label: `Expected Low (Buy) ${fmtNum(strat.expectedLow)}`,
+        });
+      }
+      const allPrices = [
+        ...yearly.flatMap((d) => [d.highPrice, d.lowPrice]),
+        strat?.expectedHigh,
+        strat?.expectedLow,
+        stock.closePrice,
+      ].filter((v) => Number.isFinite(v) && v > 0);
+      const maxVal = allPrices.length ? Math.max(...allPrices) * 1.08 : undefined;
+      const minVal = allPrices.length ? Math.max(0, Math.min(...allPrices) * 0.9) : undefined;
+
+      state.chartInstance = new Chart(ctx, {
+        data: {
+          labels: yearly.map((d) => String(d.year)),
+          datasets: [
+            {
+              type: "bar",
+              label: "Yearly High–Low Range (TWD)",
+              data: yearly.map((d) => [d.lowPrice, d.highPrice]),
+              backgroundColor: "rgba(56, 189, 248, 0.28)",
+              borderColor: "rgba(56, 189, 248, 0.75)",
+              borderWidth: 1.5,
+              borderSkipped: false,
+              borderRadius: 4,
+              barPercentage: 0.45,
+            },
+            {
+              type: "line",
+              label: "Yearly High (TWD)",
+              data: yearly.map((d) => d.highPrice),
+              borderColor: "#f87171",
+              backgroundColor: "#f87171",
+              tension: 0.2,
+              pointRadius: 4,
+            },
+            {
+              type: "line",
+              label: "Yearly Low (TWD)",
+              data: yearly.map((d) => d.lowPrice),
+              borderColor: "#34d399",
+              backgroundColor: "#34d399",
+              tension: 0.2,
+              pointRadius: 4,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: buildChartPlugins({
+            labelFormatter: (item) => {
+              if (Array.isArray(item.raw)) {
+                return `${item.dataset.label}: ${fmtNum(item.raw[0])} – ${fmtNum(item.raw[1])}`;
+              }
+              return `${item.dataset.label}: ${fmtNum(item.parsed.y)}`;
+            },
+          }),
+          scales: {
+            x: commonScales.x,
+            y: {
+              suggestedMin: minVal,
+              suggestedMax: maxVal,
+              ticks: { color: "#94a3b8" },
+              grid: { color: "rgba(148,163,184,0.1)" },
+              title: { display: true, text: "Price (TWD)", color: "#94a3b8", font: { size: 10 } },
+            },
+          },
+        },
+        plugins: [makeGuidesPlugin(guides)],
+      });
+    }
   } else if (active === "weekly") {
     const series = stock.weeklyPrices || [];
     state.chartInstance = new Chart(ctx, {
@@ -1891,6 +2200,16 @@ document.querySelectorAll("#capitalModeToggle .period-btn").forEach((btn) => {
     document.querySelectorAll("#capitalModeToggle .period-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     state.capitalMode = btn.dataset.capMode;
+    const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
+    if (stock) renderChart(stock);
+  });
+});
+
+document.querySelectorAll("#strategyModeToggle .period-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#strategyModeToggle .period-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.strategyMode = btn.dataset.stratMode;
     const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
     if (stock) renderChart(stock);
   });

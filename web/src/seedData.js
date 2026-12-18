@@ -260,6 +260,43 @@ export function buildExtendedAnalyticsFromMetrics(stock) {
     };
   });
 
+  const evaluationIndex = quarterDates.map((date, idx) => ({
+    date,
+    inventoryIndex: isFinancial ? null : Number((Math.sin(idx * 1.1) * 7.5 - 1.5).toFixed(2)),
+    receivableIndex: Number((Math.cos(idx * 0.9) * 5.8 - 1.2).toFixed(2)),
+    grossProfitIndex: Number((Math.sin(idx * 0.8 + 1.2) * 4.2 - 1.8).toFixed(2)),
+    sgaIndex: Number((Math.cos(idx * 1.0 + 0.5) * 6.0 - 0.8).toFixed(2)),
+    payableIndex: Number((Math.sin(idx * 0.7 + 2.1) * 6.5 - 1.0).toFixed(2)),
+  }));
+
+  const safeClose = Number.isFinite(Number(stock?.closePrice)) && Number(stock.closePrice) > 0 ? Number(stock.closePrice) : 100;
+  const safePb = Number.isFinite(Number(stock?.pbRatio)) && Number(stock.pbRatio) > 0 ? Number(stock.pbRatio) : 2.2;
+  const safeRoe = Number.isFinite(Number(stock?.roePct)) && Number(stock.roePct) > 0 ? Number(stock.roePct) : 15;
+  const latestBv = Number((safeClose / safePb).toFixed(2));
+  const stratYears = [2022, 2023, 2024, 2025, 2026];
+  const stratYearly = stratYears.map((year, idx) => {
+    const scale = 0.68 + idx * 0.08;
+    const bv = Number((latestBv * (0.72 + idx * 0.07)).toFixed(2));
+    const roe = Number(Math.max(2, safeRoe * (0.86 + idx * 0.035 + Math.sin(idx) * 0.06)).toFixed(2));
+    const highP = Number((safeClose * scale * (1.16 + Math.cos(idx) * 0.05)).toFixed(2));
+    const lowP = Number((safeClose * scale * (0.78 + Math.sin(idx) * 0.04)).toFixed(2));
+    const highExpectedRoePct = highP > 0 ? Number(((roe * bv) / highP).toFixed(2)) : null;
+    const lowExpectedRoePct = lowP > 0 ? Number(((roe * bv) / lowP).toFixed(2)) : null;
+    return { year, roePct: roe, highPrice: highP, lowPrice: lowP, bookValue: bv, highExpectedRoePct, lowExpectedRoePct };
+  });
+  const avgHighExp = stratYearly.reduce((s, r) => s + (r.highExpectedRoePct || 0), 0) / stratYearly.length;
+  const avgLowExp = stratYearly.reduce((s, r) => s + (r.lowExpectedRoePct || 0), 0) / stratYearly.length;
+  const lastStrat = stratYearly[stratYearly.length - 1];
+  const expectedPriceRange = {
+    expectedHigh: avgHighExp > 0 ? Number(((lastStrat.roePct / avgHighExp) * lastStrat.bookValue).toFixed(2)) : null,
+    expectedLow: avgLowExp > 0 ? Number(((lastStrat.roePct / avgLowExp) * lastStrat.bookValue).toFixed(2)) : null,
+    avgHighExpectedRoePct: Number(avgHighExp.toFixed(2)),
+    avgLowExpectedRoePct: Number(avgLowExp.toFixed(2)),
+    latestRoePct: lastStrat.roePct,
+    latestBookValue: lastStrat.bookValue,
+    yearly: stratYearly,
+  };
+
   return {
     financialStructure,
     liquidityRatios,
@@ -267,6 +304,8 @@ export function buildExtendedAnalyticsFromMetrics(stock) {
     cashFlowSeries,
     cccSeries,
     capitalStructure,
+    evaluationIndex,
+    expectedPriceRange,
   };
 }
 

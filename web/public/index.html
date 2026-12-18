@@ -249,7 +249,9 @@
                   <button type="button" class="tab" data-chart="revenue">Revenue</button>
                   <button type="button" class="tab" data-chart="cashflow">Cash Flow</button>
                   <button type="button" class="tab" data-chart="ccc" title="Cash Conversion Cycle (DIO + DSO − DPO)">CCC</button>
+                  <button type="button" class="tab" data-chart="eval" title="5 Earnings-Quality Warning Indices (Inventory, Receivable, Gross Profit, SGA, Payable)">Evaluation Index</button>
                   <button type="button" class="tab" data-chart="capital" title="Paid-in Capital Formation: SPO, Cap. Earnings, Cap. Reserve &amp; Others">Capital Structure</button>
+                  <button type="button" class="tab" data-chart="strategy" title="Investment Strategy: External Shareholder ROE &amp; Expected Buy/Sell Price Range">Expected Price</button>
                   <button type="button" class="tab" data-chart="margins">Margins</button>
                   <button type="button" class="tab" data-chart="dividends">Dividends</button>
                   <button type="button" class="tab" data-chart="weekly">Weekly Price</button>
@@ -268,6 +270,10 @@
                   <div id="capitalModeToggle" class="dupont-period-toggle hidden" role="group" aria-label="Capital structure unit">
                     <button type="button" class="period-btn active" data-cap-mode="pct">Ratio %</button>
                     <button type="button" class="period-btn" data-cap-mode="amount" title="Unit: 100 Million New Taiwan Dollars (100M TWD)">Amount (100M TWD)</button>
+                  </div>
+                  <div id="strategyModeToggle" class="dupont-period-toggle hidden" role="group" aria-label="Expected price view">
+                    <button type="button" class="period-btn active" data-strat-mode="price">Price Range</button>
+                    <button type="button" class="period-btn" data-strat-mode="roe">Expected ROE %</button>
                   </div>
                 </div>
                 <div class="chart-canvas-wrap">

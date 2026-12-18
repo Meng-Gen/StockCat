@@ -178,7 +178,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
   const startFundDate = `${now.getUTCFullYear() - 5}-01-01`;
 
   const [priceRes, perRes, revRes, incRes, bsRes, cfRes, divRes, infoRes, capRes] = await Promise.allSettled([
-    fetchFinMindDataset("TaiwanStockPrice", cleanSymbol, startPriceDate),
+    fetchFinMindDataset("TaiwanStockPrice", cleanSymbol, startFundDate),
     fetchFinMindDataset("TaiwanStockPER", cleanSymbol, startPriceDate),
     fetchFinMindDataset("TaiwanStockMonthRevenue", cleanSymbol, startRevDate),
     fetchFinMindDataset("TaiwanStockFinancialStatements", cleanSymbol, startFundDate),
@@ -598,8 +598,129 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     else break;
   }
 
+  // 7. Evaluation Index (5 earnings-quality warning indices vs. prior 1–2yr same-quarter avg)
+  const evalRawByDate = new Map();
+  for (const dt of sortedIncDates) {
+    const inc = incByDate.get(dt);
+    const bs = bsByDate.get(dt) || null;
+    const rev = inc.Revenue ?? inc["營業收入合計"] ?? inc["營業收入"] ?? null;
+    const gp = inc.GrossProfit ?? inc["營業毛利（毛損）淨額"] ?? inc["營業毛利（毛損）"] ?? null;
+    const sga = inc.OperatingExpenses ?? inc["營業費用"] ?? null;
+    const inv = bs ? (bs.Inventories ?? bs["存貨"] ?? null) : null;
+    const ar = bs ? getReceivables(bs) : null;
+    const ap = bs ? getPayables(bs) : null;
+    if (rev && rev > 0) {
+      evalRawByDate.set(dt, { rev, gp, sga, inv, ar, ap });
+    }
+  }
+  const growthPctVsPrior = (currVal, priorVals) => {
+    const valid = priorVals.filter((v) => v !== null && v !== undefined && v > 0);
+    if (!currVal || currVal <= 0 || !valid.length) return null;
+    const avg = valid.reduce((a, b) => a + b, 0) / valid.length;
+    return ((currVal / avg) - 1) * 100;
+  };
+  const evaluationIndex = [];
+  for (const dt of [...evalRawByDate.keys()].sort()) {
+    const yr = Number(dt.slice(0, 4));
+    const md = dt.slice(5);
+    const curr = evalRawByDate.get(dt);
+    const priors = [evalRawByDate.get(`${yr - 1}-${md}`), evalRawByDate.get(`${yr - 2}-${md}`)].filter(Boolean);
+    if (!priors.length) continue;
+    const revG = growthPctVsPrior(curr.rev, priors.map((p) => p.rev));
+    if (revG === null) continue;
+    const invG = growthPctVsPrior(curr.inv, priors.map((p) => p.inv));
+    const arG = growthPctVsPrior(curr.ar, priors.map((p) => p.ar));
+    const gpG = growthPctVsPrior(curr.gp, priors.map((p) => p.gp));
+    const sgaG = growthPctVsPrior(curr.sga, priors.map((p) => p.sga));
+    const apG = growthPctVsPrior(curr.ap, priors.map((p) => p.ap));
+    evaluationIndex.push({
+      date: dt,
+      inventoryIndex: invG !== null ? Number((invG - revG).toFixed(2)) : null,
+      receivableIndex: arG !== null ? Number((arG - revG).toFixed(2)) : null,
+      grossProfitIndex: gpG !== null ? Number((revG - gpG).toFixed(2)) : null,
+      sgaIndex: sgaG !== null ? Number((sgaG - revG).toFixed(2)) : null,
+      payableIndex: apG !== null ? Number((revG - apG).toFixed(2)) : null,
+    });
+  }
+
+  // 8. Investment Strategy / Expected Price Range (External Shareholder ROE model)
+  const priceRangeByYear = new Map();
+  for (const d of dailyNorm) {
+    if (!d.date || d.close <= 0) continue;
+    const yr = Number(d.date.slice(0, 4));
+    const hi = d.high > 0 ? d.high : d.close;
+    const lo = d.low > 0 ? d.low : d.close;
+    const cur = priceRangeByYear.get(yr);
+    if (!cur) {
+      priceRangeByYear.set(yr, { highPrice: hi, lowPrice: lo });
+    } else {
+      cur.highPrice = Math.max(cur.highPrice, hi);
+      cur.lowPrice = Math.min(cur.lowPrice, lo);
+    }
+  }
+  const yearlyRoeMap = new Map();
+  for (const pt of dupontYearly) {
+    yearlyRoeMap.set(Number(pt.date.slice(0, 4)), pt.roe);
+  }
+  const latestYrNum = latestBsDate ? Number(latestBsDate.slice(0, 4)) : now.getUTCFullYear();
+  if (!yearlyRoeMap.has(latestYrNum) && roePct !== null && roePct > 0) {
+    yearlyRoeMap.set(latestYrNum, roePct);
+  }
+
+  const expectedRoeYearly = [];
+  for (const yr of [...priceRangeByYear.keys()].sort((a, b) => a - b)) {
+    const pr = priceRangeByYear.get(yr);
+    const yrRoe = yearlyRoeMap.get(yr);
+    const bsEntry = bsByYear.get(String(yr));
+    if (!yrRoe || yrRoe <= 0 || !pr || pr.highPrice <= 0 || pr.lowPrice <= 0) continue;
+    let bv = null;
+    if (bsEntry?.bs) {
+      const parentEq = bsEntry.bs.EquityAttributableToOwnersOfParent ?? getEquity(bsEntry.bs);
+      const capStock = bsEntry.bs.CapitalStock ?? bsEntry.bs.OrdinaryShare ?? bsEntry.bs["股本合計"] ?? bsEntry.bs["普通股股本"] ?? null;
+      if (parentEq && parentEq > 0 && capStock && capStock > 0) {
+        bv = Number(((parentEq / capStock) * 10).toFixed(2));
+      }
+    }
+    if ((!bv || bv <= 0) && yr === latestYrNum && closePrice && pbRatio && pbRatio > 0) {
+      bv = Number((closePrice / pbRatio).toFixed(2));
+    }
+    if (!bv || bv <= 0) continue;
+    const highExpectedRoePct = Number(((yrRoe * bv) / pr.highPrice).toFixed(2));
+    const lowExpectedRoePct = Number(((yrRoe * bv) / pr.lowPrice).toFixed(2));
+    if (highExpectedRoePct > 0 && lowExpectedRoePct > 0) {
+      expectedRoeYearly.push({
+        year: yr,
+        roePct: Number(yrRoe.toFixed(2)),
+        highPrice: Number(pr.highPrice.toFixed(2)),
+        lowPrice: Number(pr.lowPrice.toFixed(2)),
+        bookValue: bv,
+        highExpectedRoePct,
+        lowExpectedRoePct,
+      });
+    }
+  }
+
+  let liveExpectedPriceRange = null;
+  if (expectedRoeYearly.length) {
+    const avgHigh = expectedRoeYearly.reduce((s, r) => s + r.highExpectedRoePct, 0) / expectedRoeYearly.length;
+    const avgLow = expectedRoeYearly.reduce((s, r) => s + r.lowExpectedRoePct, 0) / expectedRoeYearly.length;
+    const lastYr = expectedRoeYearly[expectedRoeYearly.length - 1];
+    liveExpectedPriceRange = {
+      expectedHigh: avgHigh > 0 ? Number(((lastYr.roePct / avgHigh) * lastYr.bookValue).toFixed(2)) : null,
+      expectedLow: avgLow > 0 ? Number(((lastYr.roePct / avgLow) * lastYr.bookValue).toFixed(2)) : null,
+      avgHighExpectedRoePct: Number(avgHigh.toFixed(2)),
+      avgLowExpectedRoePct: Number(avgLow.toFixed(2)),
+      latestRoePct: lastYr.roePct,
+      latestBookValue: lastYr.bookValue,
+      yearly: expectedRoeYearly.slice(-6),
+    };
+  }
+
   const fallbackExtended = buildExtendedAnalyticsFromMetrics({
     industry,
+    closePrice,
+    pbRatio,
+    roePct,
     debtRatioPct,
     netMarginPct: latestQ?.netMarginPct ?? existingDoc?.netMarginPct,
     operatingMarginPct: latestQ?.operatingMarginPct ?? existingDoc?.operatingMarginPct,
@@ -655,6 +776,11 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     capitalStructure: liveCapitalStructure.length
       ? liveCapitalStructure
       : (existingDoc?.capitalStructure?.length ? existingDoc.capitalStructure : fallbackExtended.capitalStructure),
+    evaluationIndex: evaluationIndex.length
+      ? evaluationIndex.slice(-12)
+      : (existingDoc?.evaluationIndex?.length ? existingDoc.evaluationIndex : fallbackExtended.evaluationIndex),
+    expectedPriceRange: liveExpectedPriceRange
+      || (existingDoc?.expectedPriceRange?.yearly?.length ? existingDoc.expectedPriceRange : fallbackExtended.expectedPriceRange),
     annualDividends: annualDividends.length ? annualDividends : (existingDoc?.annualDividends || []),
     source: "live",
     updatedAt: new Date().toISOString(),
@@ -839,7 +965,9 @@ async function ensureStocksSeeded() {
             !data.nonOpAndLtInv?.length ||
             !data.cashFlowSeries?.length ||
             !data.cccSeries?.length ||
-            !data.capitalStructure?.length;
+            !data.capitalStructure?.length ||
+            !data.evaluationIndex?.length ||
+            !data.expectedPriceRange?.yearly?.length;
           if (needsExtended) {
             const ext = buildExtendedAnalyticsFromMetrics(data);
             if (!data.financialStructure?.length) patch.financialStructure = ext.financialStructure;
@@ -850,6 +978,8 @@ async function ensureStocksSeeded() {
             if (!data.capitalStructure?.length) {
               patch.capitalStructure = liveCapBySym.get(data.symbol) || ext.capitalStructure;
             }
+            if (!data.evaluationIndex?.length) patch.evaluationIndex = ext.evaluationIndex;
+            if (!data.expectedPriceRange?.yearly?.length) patch.expectedPriceRange = ext.expectedPriceRange;
           }
           const rev = Array.isArray(data.monthlyRevenue) ? data.monthlyRevenue : [];
           const hasMaAndAcc = rev.length >= 12 && rev.some((r) => r.ma12Bn !== null && r.ma12Bn !== undefined) && rev.some((r) => r.accYoyPct !== null && r.accYoyPct !== undefined);
