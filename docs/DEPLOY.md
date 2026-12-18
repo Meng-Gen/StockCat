@@ -1,6 +1,6 @@
 # Deploying the StockCat Web Dashboard
 
-StockCat includes a responsive web dashboard (`server.js` + `public/`) for screening TWSE/TPEx stocks, inspecting weekly price & valuation charts, managing personal watchlists/notes, and triggering live TWSE/TPEx/FinMind syncs.
+StockCat's responsive web dashboard lives in the [`web/`](../web) subdirectory (`web/server.js` + `web/public/`) for screening TWSE/TPEx stocks, inspecting weekly price & valuation charts, managing personal watchlists/notes, and triggering live TWSE/TPEx/FinMind syncs.
 
 ---
 
@@ -13,7 +13,11 @@ Google Cloud Starter Tier runs with **no billing account attached**, so it canno
 - Node.js 22+ (or Bun for faster local installs)
 
 ### Build & Deploy to Cloud Run
+Run all web commands from the `web/` directory:
+
 ```bash
+cd web
+
 # 0. On a fresh clone, copy firebase-applet-config.example.json -> firebase-applet-config.json
 #    and fill in your Firebase Web App SDK config + Firestore database ID (stockcat-db).
 
@@ -21,13 +25,13 @@ Google Cloud Starter Tier runs with **no billing account attached**, so it canno
 npm install
 npm run build
 
-# 2. Deploy Firestore security rules (once, or whenever firestore.rules changes)
+# 2. Deploy Firestore security rules (once, or whenever web/firestore.rules changes)
 gcloud alpha firebase security-rules release "cloud.firestore/stockcat-db" \
   --source=firestore.rules \
   --project="$(gcloud config get project --quiet)" \
   --quiet
 
-# 3. Deploy to Cloud Run directly from source (no Dockerfile needed)
+# 3. Deploy to Cloud Run directly from web/ (no Dockerfile needed)
 CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy stockcat-web \
   --project="$(gcloud config get project --quiet)" \
   --source . --no-build --base-image=nodejs22 --run-upload \
@@ -66,12 +70,10 @@ gcloud alpha run domain-mappings delete \
 ## 2. Running Locally (Development / Personal Machine)
 
 ```bash
-# Install Node dependencies & compile client bundle
+cd web
 npm install
 npm run build
-
-# Start local server (listens on http://localhost:8080 by default)
-PORT=8080 npm start
+PORT=8080 npm start   # http://localhost:8080
 ```
 > Always open `http://localhost:8080` (not `127.0.0.1`) when testing Google Sign-In locally.
 
@@ -79,7 +81,7 @@ PORT=8080 npm start
 
 ## 3. Keeping Local SQLite CLI Sync Alongside the Web UI
 
-The Python CLI (`stockcat sync`, `stockcat sync-batch`, `stockcat report`, `stockcat screen`) remains completely independent and uses local SQLite (`./stockcat/data/stockcat.db`) by default:
+The Python CLI (`stockcat sync`, `stockcat sync-batch`, `stockcat report`, `stockcat screen`) remains at the repository root and uses local SQLite (`./stockcat/data/stockcat.db`) by default:
 ```bash
 pip install -e ".[dev]"
 stockcat sync --dataset weekly_price --source openapi --market all --store

@@ -72,9 +72,10 @@ You can also run any command via `python3 -m stockcat ...` or `python3 main.py .
 
 ## Web Dashboard & Deployment
 
-StockCat includes a responsive web dashboard (`server.js` + `public/`) featuring a Taiwan stock screener, weekly price & valuation charts, personal watchlists/presets, and live TWSE/TPEx/FinMind sync:
+StockCat includes a responsive web dashboard in [`web/`](web/) (`web/server.js` + `web/public/`) featuring a Taiwan stock screener, weekly price & valuation charts, personal watchlists/presets, and live TWSE/TPEx/FinMind sync:
 
 ```bash
+cd web
 npm install
 npm run build
 npm start   # http://localhost:8080

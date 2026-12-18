@@ -1,0 +1,9 @@
+.git/
+/.env
+/.env.*
+/src/client.js
+/bun.lock
+/firebase-applet-config.example.json
+/*.md
+node_modules/.cache/
+.cache/
