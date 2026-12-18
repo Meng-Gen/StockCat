@@ -714,9 +714,9 @@ function renderChart(stock) {
     if (latest) {
       els.dupontFormula.innerHTML =
         `ROE <strong>${fmtNum(latest.roe, "%")}</strong> = ` +
-        `純益率 <strong>${fmtNum(latest.ros, "%")}</strong> × ` +
-        `週轉率 <strong>${fmtNum(latest.ato, "%")}</strong> × ` +
-        `權益乘數 <strong>${fmtNum(latest.equity_multiplier, "x")}</strong> ` +
+        `Net Margin <strong>${fmtNum(latest.ros, "%")}</strong> × ` +
+        `Asset Turnover <strong>${fmtNum(latest.ato, "%")}</strong> × ` +
+        `Equity Multiplier <strong>${fmtNum(latest.equity_multiplier, "x")}</strong> ` +
         `(ROA <strong>${fmtNum(latest.roa, "%")}</strong> · ${latest.date})`;
     } else {
       els.dupontFormula.textContent = "No DuPont data yet — click Sync Live Data to compute.";
@@ -748,7 +748,7 @@ function renderChart(stock) {
             yAxisID: "y",
           },
           {
-            label: "純益率 ROS (%)",
+            label: "Net Margin ROS (%)",
             data: series.map((d) => d.ros),
             borderColor: "#f472b6",
             backgroundColor: "#f472b6",
@@ -758,7 +758,7 @@ function renderChart(stock) {
             yAxisID: "y",
           },
           {
-            label: "總資產週轉率 ATO (%)",
+            label: "Asset Turnover ATO (%)",
             data: series.map((d) => d.ato),
             borderColor: "#fbbf24",
             backgroundColor: "#fbbf24",
@@ -769,7 +769,7 @@ function renderChart(stock) {
             yAxisID: "yAto",
           },
           {
-            label: "權益乘數 EM (x)",
+            label: "Equity Multiplier EM (x)",
             data: series.map((d) => d.equity_multiplier),
             borderColor: "#a78bfa",
             backgroundColor: "#a78bfa",
@@ -820,7 +820,7 @@ function renderChart(stock) {
             position: "right",
             ticks: { color: "#a78bfa", callback: (v) => `${v}x` },
             grid: { drawOnChartArea: false },
-            title: { display: true, text: "權益乘數 (x)", color: "#a78bfa", font: { size: 10 } },
+            title: { display: true, text: "Equity Multiplier (x)", color: "#a78bfa", font: { size: 10 } },
           },
         },
       },
@@ -841,7 +841,7 @@ function renderChart(stock) {
         labels: series.map((d) => d.date),
         datasets: [
           {
-            label: "Equity Ratio 權益比 (%)",
+            label: "Equity Ratio (%)",
             data: series.map((d) => d.equityRatioPct),
             borderColor: "#34d399",
             backgroundColor: "rgba(52, 211, 153, 0.12)",
@@ -851,7 +851,7 @@ function renderChart(stock) {
             yAxisID: "y",
           },
           {
-            label: "Liabilities Ratio 負債比 (%)",
+            label: "Liabilities Ratio (%)",
             data: series.map((d) => d.liabilitiesRatioPct),
             borderColor: "#f87171",
             backgroundColor: "rgba(248, 113, 113, 0.1)",
@@ -861,7 +861,7 @@ function renderChart(stock) {
             yAxisID: "y",
           },
           {
-            label: "Equity Multiplier 權益乘數 (x)",
+            label: "Equity Multiplier (x)",
             data: series.map((d) => d.equityMultiplier),
             borderColor: "#a78bfa",
             borderDash: [5, 3],
@@ -910,8 +910,8 @@ function renderChart(stock) {
     const series = stock.liquidityRatios || [];
     const latest = series[series.length - 1];
     els.dupontFormula.innerHTML = latest
-      ? `Current Ratio 流動比 <strong>${fmtNum(latest.currentRatioPct, "%")}</strong> (target ≥ 200%) · ` +
-        `Quick Ratio 速動比 <strong>${fmtNum(latest.quickRatioPct, "%")}</strong> (target ≥ 100%) · ` +
+      ? `Current Ratio <strong>${fmtNum(latest.currentRatioPct, "%")}</strong> (target ≥ 200%) · ` +
+        `Quick Ratio <strong>${fmtNum(latest.quickRatioPct, "%")}</strong> (target ≥ 100%) · ` +
         `${latest.date}`
       : "No Liquidity Ratio data yet — click Sync Live Data.";
 
@@ -921,7 +921,7 @@ function renderChart(stock) {
         labels: series.map((d) => d.date),
         datasets: [
           {
-            label: "Current Ratio 流動比率 (%)",
+            label: "Current Ratio (%)",
             data: series.map((d) => d.currentRatioPct),
             borderColor: "#38bdf8",
             backgroundColor: "rgba(56, 189, 248, 0.14)",
@@ -930,7 +930,7 @@ function renderChart(stock) {
             pointRadius: 3.5,
           },
           {
-            label: "Quick Ratio 速動比率 (%)",
+            label: "Quick Ratio (%)",
             data: series.map((d) => d.quickRatioPct),
             borderColor: "#fbbf24",
             backgroundColor: "rgba(251, 191, 36, 0.08)",
@@ -971,8 +971,8 @@ function renderChart(stock) {
     const series = stock.nonOpAndLtInv || [];
     const latest = series[series.length - 1];
     els.dupontFormula.innerHTML = latest
-      ? `Non-op Income Ratio 業外佔稅前淨利比 <strong>${fmtNum(latest.nonOpIncomeRatioPct, "%")}</strong> · ` +
-        `Long-term Inv / Assets 長投佔總資產比 <strong>${fmtNum(latest.ltInvestmentsRatioPct, "%")}</strong> · ` +
+      ? `Non-op Income Ratio <strong>${fmtNum(latest.nonOpIncomeRatioPct, "%")}</strong> · ` +
+        `Long-term Inv / Assets <strong>${fmtNum(latest.ltInvestmentsRatioPct, "%")}</strong> · ` +
         `${latest.date}`
       : "No Non-op / Long-term Inv. data yet — click Sync Live Data.";
 
@@ -982,7 +982,7 @@ function renderChart(stock) {
         labels: series.map((d) => d.date),
         datasets: [
           {
-            label: "Non-op Income Ratio 業外收支比 (%)",
+            label: "Non-op Income Ratio (%)",
             data: series.map((d) => d.nonOpIncomeRatioPct),
             borderColor: "#f472b6",
             backgroundColor: "#f472b6",
@@ -991,7 +991,7 @@ function renderChart(stock) {
             yAxisID: "y",
           },
           {
-            label: "Long-term Investments / Assets 長投佔比 (%)",
+            label: "Long-term Investments / Assets (%)",
             data: series.map((d) => d.ltInvestmentsRatioPct),
             borderColor: "#38bdf8",
             backgroundColor: "rgba(56, 189, 248, 0.14)",
@@ -1035,9 +1035,9 @@ function renderChart(stock) {
     const rev = stock.monthlyRevenue || [];
     const latest = rev[rev.length - 1];
     els.dupontFormula.innerHTML = latest
-      ? `Rev <strong>${fmtNum(latest.revenueBn)} 億</strong> · ` +
-        `MA3 <strong>${fmtNum(latest.ma3Bn)} 億</strong> · ` +
-        `MA12 <strong>${fmtNum(latest.ma12Bn)} 億</strong> · ` +
+      ? `Rev <strong>${fmtNum(latest.revenueBn)}</strong> · ` +
+        `MA3 <strong>${fmtNum(latest.ma3Bn)}</strong> · ` +
+        `MA12 <strong>${fmtNum(latest.ma12Bn)}</strong> (100M TWD) · ` +
         `YoY <strong>${fmtSigned(latest.yoyPct, "%")}</strong> · ` +
         `Acc. YoY <strong>${fmtSigned(latest.accYoyPct, "%")}</strong> (${latest.month})`
       : "No monthly revenue data yet.";
@@ -1049,7 +1049,7 @@ function renderChart(stock) {
           datasets: [
             {
               type: "bar",
-              label: "Monthly Revenue (億 TWD)",
+              label: "Monthly Revenue (100M TWD)",
               data: rev.map((r) => r.revenueBn),
               backgroundColor: "rgba(56, 189, 248, 0.35)",
               borderColor: "rgba(56, 189, 248, 0.65)",
@@ -1085,14 +1085,14 @@ function renderChart(stock) {
           plugins: {
             ...commonPlugins,
             tooltip: {
-              callbacks: { label: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y)} 億` },
+              callbacks: { label: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y)} (100M TWD)` },
             },
           },
           scales: {
             x: commonScales.x,
             y: {
               ...commonScales.y,
-              title: { display: true, text: "Revenue (億 TWD)", color: "#94a3b8", font: { size: 10 } },
+              title: { display: true, text: "Revenue (100M TWD)", color: "#94a3b8", font: { size: 10 } },
             },
           },
         },
@@ -1104,7 +1104,7 @@ function renderChart(stock) {
           datasets: [
             {
               type: "bar",
-              label: "Acc. YoY 累計營收年增率 (%)",
+              label: "Acc. YoY (%)",
               data: rev.map((r) => r.accYoyPct),
               backgroundColor: rev.map((r) =>
                 (r.accYoyPct ?? 0) >= 0 ? "rgba(52, 211, 153, 0.6)" : "rgba(248, 113, 113, 0.6)",
@@ -1113,7 +1113,7 @@ function renderChart(stock) {
             },
             {
               type: "line",
-              label: "Monthly YoY 單月年增率 (%)",
+              label: "Monthly YoY (%)",
               data: rev.map((r) => r.yoyPct),
               borderColor: "#fbbf24",
               backgroundColor: "#fbbf24",
@@ -1150,7 +1150,7 @@ function renderChart(stock) {
           datasets: [
             {
               type: "bar",
-              label: "Revenue (億 TWD)",
+              label: "Revenue (100M TWD)",
               data: rev.map((r) => r.revenueBn),
               backgroundColor: "rgba(56, 189, 248, 0.55)",
               yAxisID: "y",
@@ -1187,10 +1187,10 @@ function renderChart(stock) {
     const series = stock.cashFlowSeries || [];
     const latest = series[series.length - 1];
     els.dupontFormula.innerHTML = latest
-      ? `Operating CF <strong>${fmtNum(latest.operatingBn)} 億</strong> · ` +
-        `Investing CF <strong>${fmtNum(latest.investingBn)} 億</strong> · ` +
-        `FCF <strong>${fmtNum(latest.freeCashFlowBn)} 億</strong> · ` +
-        `OpCF − Net Income <strong>${fmtSigned(latest.opMinusNetIncomeBn)} 億</strong> (${latest.date})`
+      ? `Operating CF <strong>${fmtNum(latest.operatingBn)}</strong> · ` +
+        `Investing CF <strong>${fmtNum(latest.investingBn)}</strong> · ` +
+        `FCF <strong>${fmtNum(latest.freeCashFlowBn)}</strong> · ` +
+        `OpCF − Net Income <strong>${fmtSigned(latest.opMinusNetIncomeBn)}</strong> (100M TWD · ${latest.date})`
       : "No Cash Flow data yet — click Sync Live Data.";
 
     state.chartInstance = new Chart(ctx, {
@@ -1199,19 +1199,19 @@ function renderChart(stock) {
         datasets: [
           {
             type: "bar",
-            label: "Operating CF 營業現金流 (億)",
+            label: "Operating CF (100M TWD)",
             data: series.map((d) => d.operatingBn),
             backgroundColor: "rgba(56, 189, 248, 0.45)",
           },
           {
             type: "bar",
-            label: "Investing CF 投資現金流 (億)",
+            label: "Investing CF (100M TWD)",
             data: series.map((d) => d.investingBn),
             backgroundColor: "rgba(248, 113, 113, 0.45)",
           },
           {
             type: "line",
-            label: "Free Cash Flow 自由現金流 (億)",
+            label: "Free Cash Flow (100M TWD)",
             data: series.map((d) => d.freeCashFlowBn),
             borderColor: "#34d399",
             backgroundColor: "#34d399",
@@ -1221,7 +1221,7 @@ function renderChart(stock) {
           },
           {
             type: "line",
-            label: "OpCF − Net Income 盈餘品質 (億)",
+            label: "OpCF − Net Income (100M TWD)",
             data: series.map((d) => d.opMinusNetIncomeBn),
             borderColor: "#fbbf24",
             backgroundColor: "#fbbf24",
@@ -1239,14 +1239,14 @@ function renderChart(stock) {
         plugins: {
           ...commonPlugins,
           tooltip: {
-            callbacks: { label: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y)} 億` },
+            callbacks: { label: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y)}` },
           },
         },
         scales: {
           x: commonScales.x,
           y: {
             ...commonScales.y,
-            title: { display: true, text: "Cash Flow (億 TWD / Quarter)", color: "#94a3b8", font: { size: 10 } },
+            title: { display: true, text: "Cash Flow (100M TWD / Quarter)", color: "#94a3b8", font: { size: 10 } },
           },
         },
       },
@@ -1257,9 +1257,9 @@ function renderChart(stock) {
     const latest = series[series.length - 1];
     els.dupontFormula.innerHTML = latest
       ? `CCC <strong>${fmtNum(latest.ccc, " d")}</strong> = ` +
-        `DIO 存貨 <strong>${fmtNum(latest.dio, " d")}</strong> + ` +
-        `DSO 應收 <strong>${fmtNum(latest.dso, " d")}</strong> − ` +
-        `DPO 應付 <strong>${fmtNum(latest.dpo, " d")}</strong> (${latest.date})`
+        `DIO <strong>${fmtNum(latest.dio, " d")}</strong> + ` +
+        `DSO <strong>${fmtNum(latest.dso, " d")}</strong> − ` +
+        `DPO <strong>${fmtNum(latest.dpo, " d")}</strong> (${latest.date})`
       : "No Cash Conversion Cycle data yet — click Sync Live Data.";
 
     state.chartInstance = new Chart(ctx, {
@@ -1268,7 +1268,7 @@ function renderChart(stock) {
         labels: series.map((d) => d.date),
         datasets: [
           {
-            label: "CCC 現金轉換循環 (days)",
+            label: "CCC (days)",
             data: series.map((d) => d.ccc),
             borderColor: "#38bdf8",
             backgroundColor: "rgba(56, 189, 248, 0.14)",
@@ -1278,21 +1278,21 @@ function renderChart(stock) {
             pointRadius: 4,
           },
           {
-            label: "DIO 存貨週轉天數 (days)",
+            label: "DIO — Inventory (days)",
             data: series.map((d) => d.dio),
             borderColor: "#fbbf24",
             tension: 0.2,
             pointRadius: 3,
           },
           {
-            label: "DSO 應收週轉天數 (days)",
+            label: "DSO — Receivables (days)",
             data: series.map((d) => d.dso),
             borderColor: "#f472b6",
             tension: 0.2,
             pointRadius: 3,
           },
           {
-            label: "DPO 應付週轉天數 (days)",
+            label: "DPO — Payables (days)",
             data: series.map((d) => d.dpo),
             borderColor: "#34d399",
             borderDash: [5, 3],
