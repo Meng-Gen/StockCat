@@ -236,7 +236,7 @@ class BatchSyncRunner:
         incremental: bool = True,
         lookback_days: int = 0,
         market: str = "all",
-        common_stocks_only: bool = False,
+        common_stocks_only: bool = True,
         store: bool = True,
         use_cache: bool = True,
         resume: bool = True,

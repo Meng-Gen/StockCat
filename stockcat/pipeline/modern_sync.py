@@ -101,7 +101,7 @@ class ModernSyncService:
         incremental: bool = False,
         lookback_days: int = 0,
         market: str = "all",
-        common_stocks_only: bool = False,
+        common_stocks_only: bool = True,
         use_cache: bool = True,
     ) -> AriesFeed:
         """Fetch and normalize a dataset into the corresponding StockCat Feed."""

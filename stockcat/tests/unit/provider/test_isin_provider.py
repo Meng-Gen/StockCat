@@ -48,6 +48,13 @@ class IsinProviderTest(unittest.TestCase):
         markets = {r["market_category"] for r in feed.get()}
         self.assertEqual(markets, {"上市", "上櫃"})
 
+    def test_default_is_common_stocks_only(self):
+        provider = self._build_provider()
+        default_rows = provider.fetch_stock_symbols(market="twse").get()
+        all_rows = provider.fetch_stock_symbols(market="twse", common_stocks_only=False).get()
+        self.assertTrue(all(r["cfi_code"] == "ESVUFR" for r in default_rows))
+        self.assertGreater(len(all_rows), len(default_rows))
+
     def test_invalid_market_raises_value_error(self):
         provider = self._build_provider()
         with self.assertRaises(ValueError):

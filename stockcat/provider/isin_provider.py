@@ -43,7 +43,7 @@ class IsinProvider:
         self,
         market: str = "all",
         *,
-        common_stocks_only: bool = False,
+        common_stocks_only: bool = True,
         use_cache: bool = True,
     ) -> StockSymbolFeed:
         """Fetch TWSE (listed), TPEx (OTC), or both stock symbol lists."""

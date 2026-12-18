@@ -85,8 +85,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sync_parser.add_argument(
         "--common-stocks-only",
-        action="store_true",
-        help="Filter ISIN stock_symbol results to common stocks (cfi_code == 'ESVUFR').",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Filter ISIN stock_symbol results to common stocks (cfi_code == 'ESVUFR') (default: enabled; use --no-common-stocks-only to include ETFs/warrants).",
     )
     sync_parser.add_argument(
         "--cache-dir",
@@ -192,8 +193,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     batch_parser.add_argument(
         "--common-stocks-only",
-        action="store_true",
-        help="Filter ISIN stock_symbol results to common stocks (cfi_code == 'ESVUFR').",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Filter ISIN stock_symbol results to common stocks (cfi_code == 'ESVUFR') (default: enabled; use --no-common-stocks-only to include ETFs/warrants).",
     )
     batch_parser.add_argument(
         "--database",
