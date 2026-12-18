@@ -232,6 +232,12 @@ class PriceValuationSummary:
 
 
 @dataclass
+class DupontSummary:
+    quarterly: list[dict[str, Any]] = field(default_factory=list)
+    yearly: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
 class StockReport:
     stock_symbol: str
     stock_name: str | None = None
@@ -241,6 +247,7 @@ class StockReport:
     market: PriceValuationSummary = field(default_factory=PriceValuationSummary)
     revenue: RevenueSummary = field(default_factory=RevenueSummary)
     financials: FinancialSummary = field(default_factory=FinancialSummary)
+    dupont: DupontSummary = field(default_factory=DupontSummary)
     cash_flow: CashFlowSummary = field(default_factory=CashFlowSummary)
     dividends: DividendSummary = field(default_factory=DividendSummary)
 
@@ -660,6 +667,84 @@ class FundamentalAnalyzer:
             low_52w=low_52w,
         )
 
+    def analyze_dupont(
+        self,
+        stock_symbol: str,
+        *,
+        quarters: int = 8,
+        years: int = 5,
+    ) -> DupontSummary:
+        """Compute quarterly and annual DuPont decomposition (ROE = ROS * ATO/100 * EM)."""
+        inc_rows = self.database.query_eav("income_statement", stock_symbol=stock_symbol)
+        bs_rows = self.database.query_eav("balance_sheet", stock_symbol=stock_symbol)
+        inc_by_date = _deduplicate_eav_rows(inc_rows)
+        bs_by_date = _deduplicate_eav_rows(bs_rows)
+
+        def _compute_point(
+            dt: datetime.date,
+            rev: float | None,
+            ni: float | None,
+            assets: float | None,
+            equity: float | None,
+        ) -> dict[str, Any] | None:
+            if (
+                rev in (None, 0)
+                or ni is None
+                or assets in (None, 0)
+                or equity in (None, 0)
+            ):
+                return None
+            return {
+                "date": dt,
+                "roe": round(ni / equity * 100.0, 2),
+                "roa": round(ni / assets * 100.0, 2),
+                "ros": round(ni / rev * 100.0, 2),
+                "ato": round(rev / assets * 100.0, 2),
+                "equity_multiplier": round(assets / equity, 2),
+            }
+
+        quarterly_points: list[dict[str, Any]] = []
+        by_year: dict[int, list[tuple[datetime.date, float, float]]] = defaultdict(list)
+
+        for dt in sorted(inc_by_date.keys()):
+            inc = inc_by_date[dt]
+            rev = _extract_metric(inc, INCOME_STATEMENT_ALIASES["revenue"])
+            ni = _extract_metric(inc, INCOME_STATEMENT_ALIASES["net_income"])
+            if rev is not None and ni is not None:
+                by_year[dt.year].append((dt, rev, ni))
+
+            bs = bs_by_date.get(dt)
+            if not bs:
+                continue
+            assets = _extract_metric(bs, BALANCE_SHEET_ALIASES["total_assets"])
+            equity = _extract_metric(bs, BALANCE_SHEET_ALIASES["total_equity"])
+            pt = _compute_point(dt, rev, ni, assets, equity)
+            if pt is not None:
+                quarterly_points.append(pt)
+
+        bs_by_year: dict[int, tuple[datetime.date, dict[str, float | None]]] = {}
+        for dt in sorted(bs_by_date.keys()):
+            bs_by_year[dt.year] = (dt, bs_by_date[dt])
+
+        yearly_points: list[dict[str, Any]] = []
+        for year in sorted(by_year.keys()):
+            year_qs = by_year[year]
+            if len(year_qs) < 4 or year not in bs_by_year:
+                continue
+            bs_dt, bs = bs_by_year[year]
+            total_rev = sum(q[1] for q in year_qs)
+            total_ni = sum(q[2] for q in year_qs)
+            assets = _extract_metric(bs, BALANCE_SHEET_ALIASES["total_assets"])
+            equity = _extract_metric(bs, BALANCE_SHEET_ALIASES["total_equity"])
+            pt = _compute_point(bs_dt, total_rev, total_ni, assets, equity)
+            if pt is not None:
+                yearly_points.append(pt)
+
+        return DupontSummary(
+            quarterly=quarterly_points[-quarters:],
+            yearly=yearly_points[-years:],
+        )
+
     def build_report(
         self,
         stock_symbol: str,
@@ -678,6 +763,7 @@ class FundamentalAnalyzer:
             market=self.analyze_market_valuation(stock_symbol),
             revenue=self.analyze_revenue(stock_symbol, months=months),
             financials=self.analyze_financials(stock_symbol, quarters=quarters),
+            dupont=self.analyze_dupont(stock_symbol, quarters=quarters, years=years),
             cash_flow=self.analyze_cash_flow(stock_symbol, quarters=quarters),
             dividends=self.analyze_dividends(stock_symbol, years=years),
         )

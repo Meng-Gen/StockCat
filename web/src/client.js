@@ -71,6 +71,7 @@ const state = {
   filtered: [],
   selectedSymbol: null,
   activeChart: "weekly",
+  dupontPeriod: "quarterly",
   watchlistOnly: false,
   user: null,
   watchlists: new Map(), // symbol -> { id, ...data }
@@ -137,6 +138,8 @@ const els = {
   tileOpm: document.getElementById("tileOpm"),
   tileDebt: document.getElementById("tileDebt"),
   tileDiv: document.getElementById("tileDiv"),
+  dupontControls: document.getElementById("dupontControls"),
+  dupontFormula: document.getElementById("dupontFormula"),
   detailChartCanvas: document.getElementById("detailChart"),
   thesisForm: document.getElementById("thesisForm"),
   thesisTargetPrice: document.getElementById("thesisTargetPrice"),
@@ -324,9 +327,13 @@ async function loadStocks() {
     if (auth.currentUser) {
       const snap = await getDocs(collection(db, "stocks"));
       if (!snap.empty) {
-        loaded = snap.docs
+        const docs = snap.docs
           .map((d) => d.data())
           .sort((a, b) => String(a.symbol).localeCompare(String(b.symbol)));
+        const hasDupont = docs.every((s) => s.dupont && (s.dupont.quarterly?.length || s.dupont.yearly?.length));
+        if (hasDupont) {
+          loaded = docs;
+        }
       }
     }
     if (!loaded.length) {
@@ -523,6 +530,7 @@ function renderTable() {
       state.selectedSymbol = s.symbol;
       renderTable();
       renderDetail();
+      document.getElementById("detailPanel")?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
     els.stocksTableBody.appendChild(tr);
   }
@@ -592,6 +600,9 @@ function renderChart(stock) {
     state.chartInstance = null;
   }
 
+  const isDupont = state.activeChart === "dupont";
+  els.dupontControls.classList.toggle("hidden", !isDupont);
+
   const ctx = els.detailChartCanvas.getContext("2d");
   const commonScales = {
     x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "rgba(148,163,184,0.08)" } },
@@ -601,7 +612,128 @@ function renderChart(stock) {
     legend: { labels: { color: "#cbd5e1", boxWidth: 12, font: { size: 11 } } },
   };
 
-  if (state.activeChart === "weekly") {
+  if (isDupont) {
+    const dupontData = stock.dupont || { quarterly: [], yearly: [] };
+    let series = dupontData[state.dupontPeriod] || [];
+    if (!series.length) {
+      series = dupontData.quarterly?.length ? dupontData.quarterly : (dupontData.yearly || []);
+    }
+    const latest = series[series.length - 1];
+    if (latest) {
+      els.dupontFormula.innerHTML =
+        `ROE <strong>${fmtNum(latest.roe, "%")}</strong> = ` +
+        `純益率 <strong>${fmtNum(latest.ros, "%")}</strong> × ` +
+        `週轉率 <strong>${fmtNum(latest.ato, "%")}</strong> × ` +
+        `權益乘數 <strong>${fmtNum(latest.equity_multiplier, "x")}</strong> ` +
+        `(ROA <strong>${fmtNum(latest.roa, "%")}</strong> · ${latest.date})`;
+    } else {
+      els.dupontFormula.textContent = "No DuPont data yet — click Sync Live Data to compute.";
+    }
+
+    state.chartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: series.map((d) => d.date),
+        datasets: [
+          {
+            label: "ROE (%)",
+            data: series.map((d) => d.roe),
+            borderColor: "#38bdf8",
+            backgroundColor: "#38bdf8",
+            pointStyle: "circle",
+            pointRadius: 3.5,
+            tension: 0.2,
+            yAxisID: "y",
+          },
+          {
+            label: "ROA (%)",
+            data: series.map((d) => d.roa),
+            borderColor: "#34d399",
+            backgroundColor: "#34d399",
+            pointStyle: "rect",
+            pointRadius: 3.5,
+            tension: 0.2,
+            yAxisID: "y",
+          },
+          {
+            label: "純益率 ROS (%)",
+            data: series.map((d) => d.ros),
+            borderColor: "#f472b6",
+            backgroundColor: "#f472b6",
+            pointStyle: "triangle",
+            pointRadius: 4,
+            tension: 0.2,
+            yAxisID: "y",
+          },
+          {
+            label: "總資產週轉率 ATO (%)",
+            data: series.map((d) => d.ato),
+            borderColor: "#fbbf24",
+            backgroundColor: "#fbbf24",
+            borderDash: [5, 3],
+            pointStyle: "rectRot",
+            pointRadius: 4,
+            tension: 0.2,
+            yAxisID: "yAto",
+          },
+          {
+            label: "權益乘數 EM (x)",
+            data: series.map((d) => d.equity_multiplier),
+            borderColor: "#a78bfa",
+            backgroundColor: "#a78bfa",
+            pointStyle: "crossRot",
+            pointRadius: 4.5,
+            tension: 0.2,
+            yAxisID: "yEm",
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: {
+            labels: {
+              color: "#cbd5e1",
+              usePointStyle: true,
+              boxWidth: 8,
+              font: { size: 11 },
+            },
+          },
+          tooltip: {
+            callbacks: {
+              label: (item) => {
+                const suffix = item.dataset.yAxisID === "yEm" ? "x" : "%";
+                return `${item.dataset.label}: ${fmtNum(item.parsed.y, suffix)}`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: commonScales.x,
+          y: {
+            position: "left",
+            ticks: { color: "#94a3b8", callback: (v) => `${v}%` },
+            grid: { color: "rgba(148,163,184,0.1)" },
+            title: { display: true, text: "ROE / ROA / ROS (%)", color: "#94a3b8", font: { size: 10 } },
+          },
+          yAto: {
+            position: "left",
+            ticks: { color: "#fbbf24", callback: (v) => `${v}%` },
+            grid: { drawOnChartArea: false },
+            title: { display: true, text: "ATO (%)", color: "#fbbf24", font: { size: 10 } },
+          },
+          yEm: {
+            position: "right",
+            ticks: { color: "#a78bfa", callback: (v) => `${v}x` },
+            grid: { drawOnChartArea: false },
+            title: { display: true, text: "權益乘數 (x)", color: "#a78bfa", font: { size: 10 } },
+          },
+        },
+      },
+    });
+  } else if (state.activeChart === "weekly") {
     const series = stock.weeklyPrices || [];
     state.chartInstance = new Chart(ctx, {
       type: "line",
@@ -931,6 +1063,16 @@ document.querySelectorAll(".chart-tabs .tab").forEach((tab) => {
     document.querySelectorAll(".chart-tabs .tab").forEach((t) => t.classList.remove("active"));
     tab.classList.add("active");
     state.activeChart = tab.dataset.chart;
+    const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
+    if (stock) renderChart(stock);
+  });
+});
+
+document.querySelectorAll(".dupont-period-toggle .period-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".dupont-period-toggle .period-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.dupontPeriod = btn.dataset.period;
     const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
     if (stock) renderChart(stock);
   });

@@ -622,6 +622,76 @@ class FundamentalAnalyzerTest(unittest.TestCase):
             self.assertEqual(mkt.pe_ratio, 16.0)
             self.assertEqual(mkt.dividend_yield_pct, 3.8)
 
+    def test_dupont_decomposition_quarterly_and_yearly(self):
+        with Database("sqlite:///:memory:") as db:
+            _seed_sample_db(db)
+            # Add Q4 2026 income + Q4 2026 balance sheet so full-year 2026 (4 quarters) exists
+            db.store(
+                IncomeStatementFeed(
+                    (
+                        {
+                            "release_date": datetime.date(2027, 2, 15),
+                            "stock_symbol": "2330",
+                            "stmt_date": datetime.date(2026, 12, 31),
+                            "account": "營業收入合計",
+                            "account_order": 1,
+                            "value": 800e9,
+                        },
+                        {
+                            "release_date": datetime.date(2027, 2, 15),
+                            "stock_symbol": "2330",
+                            "stmt_date": datetime.date(2026, 12, 31),
+                            "account": "本期淨利（淨損）",
+                            "account_order": 2,
+                            "value": 300e9,
+                        },
+                    )
+                )
+            )
+            db.store(
+                BalanceSheetFeed(
+                    (
+                        {
+                            "release_date": datetime.date(2027, 2, 15),
+                            "stock_symbol": "2330",
+                            "stmt_date": datetime.date(2026, 12, 31),
+                            "account": "資產總計",
+                            "account_order": 1,
+                            "value": 6000e9,
+                        },
+                        {
+                            "release_date": datetime.date(2027, 2, 15),
+                            "stock_symbol": "2330",
+                            "stmt_date": datetime.date(2026, 12, 31),
+                            "account": "權益總計",
+                            "account_order": 2,
+                            "value": 4000e9,
+                        },
+                    )
+                )
+            )
+
+            analyzer = FundamentalAnalyzer(database=db)
+            dupont = analyzer.analyze_dupont("2330")
+            self.assertGreaterEqual(len(dupont.quarterly), 2)
+            latest_q = dupont.quarterly[-1]
+            # Single quarter: rev=800, ni=300, assets=6000, equity=4000
+            self.assertEqual(latest_q["ros"], 37.5)
+            self.assertEqual(latest_q["ato"], 13.33)
+            self.assertEqual(latest_q["roa"], 5.0)
+            self.assertEqual(latest_q["equity_multiplier"], 1.5)
+            self.assertEqual(latest_q["roe"], 7.5)
+
+            self.assertEqual(len(dupont.yearly), 1)
+            y2026 = dupont.yearly[0]
+            # Full year 2026: rev=3200, ni=1200, assets=6000, equity=4000
+            self.assertEqual(y2026["date"], datetime.date(2026, 12, 31))
+            self.assertEqual(y2026["ros"], 37.5)
+            self.assertEqual(y2026["ato"], 53.33)
+            self.assertEqual(y2026["roa"], 20.0)
+            self.assertEqual(y2026["equity_multiplier"], 1.5)
+            self.assertEqual(y2026["roe"], 30.0)
+
 
 if __name__ == "__main__":
     unittest.main()

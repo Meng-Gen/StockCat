@@ -67,6 +67,42 @@ function buildDividends(latestCash, stockDiv = 0) {
   ];
 }
 
+export function buildDupontFromMetrics(netMarginPct, roePct, debtRatioPct) {
+  const safeRos = Number.isFinite(Number(netMarginPct)) && Number(netMarginPct) > 0 ? Number(netMarginPct) : 15;
+  const safeRoe = Number.isFinite(Number(roePct)) ? Number(roePct) : 12;
+  const safeDebt = Number.isFinite(Number(debtRatioPct)) ? Math.min(95, Math.max(5, Number(debtRatioPct))) : 45;
+  const baseEm = 1 / (1 - safeDebt / 100);
+  const baseRoa = safeRoe / baseEm;
+  const baseAnnualAto = safeRos > 0 ? (baseRoa / safeRos) * 100 : 40;
+
+  const quarterDates = [
+    "2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30",
+    "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30",
+  ];
+  const quarterly = quarterDates.map((date, idx) => {
+    const wave = Math.sin((idx - 2) * 0.85);
+    const ros = Number(Math.max(0.5, safeRos * (0.94 + idx * 0.012 + wave * 0.03)).toFixed(2));
+    const ato = Number(Math.max(0.5, (baseAnnualAto / 4) * (0.95 + idx * 0.01 + Math.cos(idx) * 0.05)).toFixed(2));
+    const equity_multiplier = Number(Math.max(1.05, baseEm * (1.03 - idx * 0.004 + wave * 0.01)).toFixed(2));
+    const roa = Number(((ros * ato) / 100).toFixed(2));
+    const roe = Number((roa * equity_multiplier).toFixed(2));
+    return { date, roe, roa, ros, ato, equity_multiplier };
+  });
+
+  const years = [2021, 2022, 2023, 2024, 2025];
+  const yearly = years.map((yr, idx) => {
+    const wave = Math.sin(idx * 1.1);
+    const ros = Number(Math.max(0.5, safeRos * (0.88 + idx * 0.03 + wave * 0.03)).toFixed(2));
+    const ato = Number(Math.max(1.0, baseAnnualAto * (0.92 + idx * 0.02 + Math.cos(idx) * 0.04)).toFixed(2));
+    const equity_multiplier = Number(Math.max(1.05, baseEm * (1.04 - idx * 0.01)).toFixed(2));
+    const roa = Number(((ros * ato) / 100).toFixed(2));
+    const roe = Number((roa * equity_multiplier).toFixed(2));
+    return { date: `${yr}-12-31`, roe, roa, ros, ato, equity_multiplier };
+  });
+
+  return { quarterly, yearly };
+}
+
 const RAW_SEED = [
   ["2330", "台積電", "上市", "半導體業", 1085, 25, 21.8, 6.4, 1.75, 1120, 780, 6.4, 18.2, 34.2, 4.8, 57.8, 47.5, 40.2, 29.8, 34.5, 49.8, 19.0, 20, 314.0, 0],
   ["2317", "鴻海", "上市", "其他電子業", 198.5, 4.5, 15.6, 1.7, 3.12, 226, 148, 3.1, 11.4, 15.8, -2.1, 6.4, 3.1, 2.5, 11.4, 62.1, 12.7, 6.2, 18, 672.5, 0],
@@ -124,6 +160,7 @@ export function getSeedStocks() {
       weeklyPrices: buildWeeklySeries(closePrice, low52w, high52w),
       monthlyRevenue: buildMonthlyRevenue(latestRevBn, revenueYoyPct, revenueMomPct),
       quarterlyFinancials: buildQuarters(grossMarginPct, operatingMarginPct, netMarginPct, ttmEps),
+      dupont: buildDupontFromMetrics(netMarginPct, roePct, debtRatioPct),
       annualDividends: buildDividends(latestCashDividend, stockDiv),
       source: "baseline",
       updatedAt,
