@@ -245,11 +245,11 @@
                   <button type="button" class="tab active" data-chart="dupont">DuPont Analysis</button>
                   <button type="button" class="tab" data-chart="structure">Financial Structure</button>
                   <button type="button" class="tab" data-chart="liquidity">Liquidity</button>
-                  <button type="button" class="tab" data-chart="nonop">Non-op &amp; LT Inv</button>
+                  <button type="button" class="tab" data-chart="nonop" title="Non-operating Income Ratio &amp; Long-term Investments / Total Assets">Non-op &amp; LT Inv</button>
                   <button type="button" class="tab" data-chart="revenue">Revenue</button>
                   <button type="button" class="tab" data-chart="cashflow">Cash Flow</button>
-                  <button type="button" class="tab" data-chart="ccc">CCC</button>
-                  <button type="button" class="tab" data-chart="capital">Capital Structure</button>
+                  <button type="button" class="tab" data-chart="ccc" title="Cash Conversion Cycle (DIO + DSO − DPO)">CCC</button>
+                  <button type="button" class="tab" data-chart="capital" title="Paid-in Capital Formation: SPO, Cap. Earnings, Cap. Reserve &amp; Others">Capital Structure</button>
                   <button type="button" class="tab" data-chart="margins">Margins</button>
                   <button type="button" class="tab" data-chart="dividends">Dividends</button>
                   <button type="button" class="tab" data-chart="weekly">Weekly Price</button>
@@ -261,17 +261,18 @@
                     <button type="button" class="period-btn" data-period="yearly">Yearly</button>
                   </div>
                   <div id="revenueModeToggle" class="dupont-period-toggle hidden" role="group" aria-label="Revenue view">
-                    <button type="button" class="period-btn active" data-rev-mode="ma">MA3 / MA12</button>
-                    <button type="button" class="period-btn" data-rev-mode="yoy">YoY</button>
-                    <button type="button" class="period-btn" data-rev-mode="acc">Acc. YoY</button>
+                    <button type="button" class="period-btn active" data-rev-mode="ma" title="3-Month vs. 12-Month Moving Average of Monthly Revenue">MA3 / MA12</button>
+                    <button type="button" class="period-btn" data-rev-mode="yoy" title="Single-Month Year-over-Year Growth %">YoY</button>
+                    <button type="button" class="period-btn" data-rev-mode="acc" title="Year-to-Date Accumulated Revenue Year-over-Year Growth %">Acc. YoY</button>
                   </div>
                   <div id="capitalModeToggle" class="dupont-period-toggle hidden" role="group" aria-label="Capital structure unit">
                     <button type="button" class="period-btn active" data-cap-mode="pct">Ratio %</button>
-                    <button type="button" class="period-btn" data-cap-mode="amount">Amount (100M TWD)</button>
+                    <button type="button" class="period-btn" data-cap-mode="amount" title="Unit: 100 Million New Taiwan Dollars (100M TWD)">Amount (100M TWD)</button>
                   </div>
                 </div>
                 <div class="chart-canvas-wrap">
                   <canvas id="detailChart"></canvas>
+                  <div id="chartLegendTip" class="chart-legend-tip hidden" role="tooltip"></div>
                 </div>
               </div>
             </div>
@@ -293,15 +294,15 @@
 
               <!-- Valuation & Fundamental Tiles -->
               <div class="metric-tiles">
-                <div class="tile"><span>P/E</span><strong id="tilePe">—</strong></div>
-                <div class="tile"><span>P/B</span><strong id="tilePb">—</strong></div>
-                <div class="tile"><span>Yield</span><strong id="tileYield">—</strong></div>
-                <div class="tile"><span>TTM EPS</span><strong id="tileEps">—</strong></div>
-                <div class="tile"><span>ROE</span><strong id="tileRoe">—</strong></div>
-                <div class="tile"><span>Gross Margin</span><strong id="tileGm">—</strong></div>
-                <div class="tile"><span>Op Margin</span><strong id="tileOpm">—</strong></div>
-                <div class="tile"><span>Debt Ratio</span><strong id="tileDebt">—</strong></div>
-                <div class="tile"><span>Cash Div</span><strong id="tileDiv">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Price-to-Earnings Ratio = Share Price / Trailing 12M EPS" tabindex="0">P/E</abbr></span><strong id="tilePe">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Price-to-Book Ratio = Share Price / Book Value per Share" tabindex="0">P/B</abbr></span><strong id="tilePb">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Annual Cash Dividend Yield = Cash Dividend / Share Price" tabindex="0">Yield</abbr></span><strong id="tileYield">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Trailing 12-Month Earnings Per Share (sum of last 4 quarters)" tabindex="0">TTM EPS</abbr></span><strong id="tileEps">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Return on Equity = TTM Net Income / Shareholders' Equity" tabindex="0">ROE</abbr></span><strong id="tileRoe">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Gross Profit Margin = Gross Profit / Revenue" tabindex="0">Gross Margin</abbr></span><strong id="tileGm">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Operating Profit Margin = Operating Income / Revenue" tabindex="0">Op Margin</abbr></span><strong id="tileOpm">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Debt Ratio = Total Liabilities / Total Assets" tabindex="0">Debt Ratio</abbr></span><strong id="tileDebt">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Latest Annual Cash Dividend per share and consecutive payout streak in years" tabindex="0">Cash Div</abbr></span><strong id="tileDiv">—</strong></div>
               </div>
 
               <!-- Personal Watchlist & Investment Thesis -->
