@@ -238,16 +238,26 @@
               <div class="chart-section">
                 <div class="chart-tabs" role="tablist">
                   <button type="button" class="tab active" data-chart="dupont">DuPont Analysis</button>
-                  <button type="button" class="tab" data-chart="weekly">Weekly Price</button>
-                  <button type="button" class="tab" data-chart="revenue">Monthly Revenue</button>
-                  <button type="button" class="tab" data-chart="margins">Quarterly Margins</button>
+                  <button type="button" class="tab" data-chart="structure">Financial Structure</button>
+                  <button type="button" class="tab" data-chart="liquidity">Liquidity</button>
+                  <button type="button" class="tab" data-chart="nonop">Non-op &amp; LT Inv</button>
+                  <button type="button" class="tab" data-chart="revenue">Revenue</button>
+                  <button type="button" class="tab" data-chart="cashflow">Cash Flow</button>
+                  <button type="button" class="tab" data-chart="ccc">CCC</button>
+                  <button type="button" class="tab" data-chart="margins">Margins</button>
                   <button type="button" class="tab" data-chart="dividends">Dividends</button>
+                  <button type="button" class="tab" data-chart="weekly">Weekly Price</button>
                 </div>
                 <div id="dupontControls" class="dupont-controls hidden">
                   <div id="dupontFormula" class="dupont-formula">—</div>
-                  <div class="dupont-period-toggle" role="group" aria-label="DuPont period">
+                  <div id="dupontPeriodToggle" class="dupont-period-toggle hidden" role="group" aria-label="DuPont period">
                     <button type="button" class="period-btn active" data-period="quarterly">Quarterly 季</button>
                     <button type="button" class="period-btn" data-period="yearly">Yearly 年</button>
+                  </div>
+                  <div id="revenueModeToggle" class="dupont-period-toggle hidden" role="group" aria-label="Revenue view">
+                    <button type="button" class="period-btn active" data-rev-mode="ma">MA3 / MA12</button>
+                    <button type="button" class="period-btn" data-rev-mode="yoy">YoY</button>
+                    <button type="button" class="period-btn" data-rev-mode="acc">Acc. YoY</button>
                   </div>
                 </div>
                 <div class="chart-canvas-wrap">

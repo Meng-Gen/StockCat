@@ -29,18 +29,95 @@ function buildWeeklySeries(endClose, low52w, high52w, weeks = 26) {
   return series;
 }
 
-function buildMonthlyRevenue(latestBn, yoyPct, momPct) {
-  const months = [
-    "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06",
-    "2026-07", "2026-08", "2026-09", "2026-10", "2026-11",
-  ];
-  return months.map((m, idx) => {
-    const scale = 0.86 + (idx / (months.length - 1)) * 0.14 + Math.sin(idx * 1.1) * 0.04;
-    const revenueBn = idx === months.length - 1 ? latestBn : Number((latestBn * scale).toFixed(1));
-    const yoy = idx === months.length - 1 ? yoyPct : Number((yoyPct * (0.7 + 0.3 * Math.cos(idx))).toFixed(1));
-    const mom = idx === months.length - 1 ? momPct : Number((Math.sin(idx * 1.7) * 6.5).toFixed(1));
-    return { month: m, revenueBn, yoyPct: yoy, momPct: mom };
+export function enrichMonthlyRevenue(series) {
+  if (!Array.isArray(series) || !series.length) return [];
+  const sorted = [...series].sort((a, b) => String(a.month).localeCompare(String(b.month)));
+  const byMonth = new Map(sorted.map((r) => [r.month, r.revenueBn]));
+
+  return sorted.map((row, idx) => {
+    // MA3 and MA12
+    const slice3 = sorted.slice(Math.max(0, idx - 2), idx + 1).map((r) => r.revenueBn).filter((v) => v !== null && v !== undefined);
+    const ma3Bn = slice3.length >= 3 ? Number((slice3.reduce((a, b) => a + b, 0) / slice3.length).toFixed(2)) : null;
+
+    const slice12 = sorted.slice(Math.max(0, idx - 11), idx + 1).map((r) => r.revenueBn).filter((v) => v !== null && v !== undefined);
+    const ma12Bn = slice12.length >= 12 ? Number((slice12.reduce((a, b) => a + b, 0) / slice12.length).toFixed(2)) : null;
+
+    // Accumulated YoY % (Jan..current month vs same months prior year)
+    let accYoyPct = row.accYoyPct ?? null;
+    if (accYoyPct === null && typeof row.month === "string" && row.month.includes("-")) {
+      const [yStr, mStr] = row.month.split("-");
+      const y = Number(yStr);
+      const m = Number(mStr);
+      let currSum = 0;
+      let prevSum = 0;
+      let complete = true;
+      for (let mm = 1; mm <= m; mm++) {
+        const keyCurr = `${y}-${String(mm).padStart(2, "0")}`;
+        const keyPrev = `${y - 1}-${String(mm).padStart(2, "0")}`;
+        const vc = byMonth.get(keyCurr);
+        const vp = byMonth.get(keyPrev);
+        if (vc === undefined || vp === undefined) {
+          complete = false;
+          break;
+        }
+        currSum += vc;
+        prevSum += vp;
+      }
+      if (complete && prevSum > 0) {
+        accYoyPct = Number((((currSum - prevSum) / Math.abs(prevSum)) * 100).toFixed(2));
+      }
+    }
+
+    return {
+      ...row,
+      ma3Bn: row.ma3Bn ?? ma3Bn,
+      ma12Bn: row.ma12Bn ?? ma12Bn,
+      accYoyPct,
+    };
   });
+}
+
+function buildMonthlyRevenue(latestBn, yoyPct, momPct) {
+  // Build 35 months (2024-01 .. 2026-11) so last 24 months have full MA3, MA12, and Acc. YoY
+  const months = [];
+  for (const y of [2024, 2025, 2026]) {
+    const maxM = y === 2026 ? 11 : 12;
+    for (let m = 1; m <= maxM; m++) {
+      months.push(`${y}-${String(m).padStart(2, "0")}`);
+    }
+  }
+  const growthFactor = 1 + (Number.isFinite(yoyPct) ? yoyPct : 10) / 100;
+  const raw = months.map((month, idx) => {
+    const monthsAgo = months.length - 1 - idx;
+    const yearsAgo = monthsAgo / 12;
+    const trendScale = Math.pow(Math.max(0.55, Math.min(1.6, growthFactor)), -yearsAgo);
+    const seasonal = 1 + Math.sin((idx % 12) * 0.55) * 0.06;
+    const revenueBn = idx === months.length - 1
+      ? latestBn
+      : Number(Math.max(0.2, latestBn * trendScale * seasonal).toFixed(2));
+    return { month, revenueBn };
+  });
+
+  const byMonth = new Map(raw.map((r) => [r.month, r.revenueBn]));
+  const withChanges = raw.map((r, idx) => {
+    const [yStr, mStr] = r.month.split("-");
+    const y = Number(yStr);
+    const m = Number(mStr);
+    const prevM = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+    const prevY = `${y - 1}-${mStr}`;
+    const pM = byMonth.get(prevM);
+    const pY = byMonth.get(prevY);
+    const computedMom = pM ? Number((((r.revenueBn - pM) / Math.abs(pM)) * 100).toFixed(2)) : null;
+    const computedYoy = pY ? Number((((r.revenueBn - pY) / Math.abs(pY)) * 100).toFixed(2)) : null;
+    return {
+      month: r.month,
+      revenueBn: r.revenueBn,
+      momPct: idx === raw.length - 1 ? momPct : computedMom,
+      yoyPct: idx === raw.length - 1 ? yoyPct : computedYoy,
+    };
+  });
+
+  return enrichMonthlyRevenue(withChanges).slice(-24);
 }
 
 function buildQuarters(gm, opm, nm, ttmEps) {
@@ -103,6 +180,72 @@ export function buildDupontFromMetrics(netMarginPct, roePct, debtRatioPct) {
   return { quarterly, yearly };
 }
 
+export function buildExtendedAnalyticsFromMetrics(stock) {
+  const safeDebt = Number.isFinite(Number(stock?.debtRatioPct))
+    ? Math.min(95, Math.max(5, Number(stock.debtRatioPct)))
+    : 45;
+  const safeNm = Number.isFinite(Number(stock?.netMarginPct)) ? Number(stock.netMarginPct) : 14;
+  const safeOpm = Number.isFinite(Number(stock?.operatingMarginPct)) ? Number(stock.operatingMarginPct) : 16;
+  const latestRevBn = Array.isArray(stock?.monthlyRevenue) && stock.monthlyRevenue.length
+    ? Number(stock.monthlyRevenue[stock.monthlyRevenue.length - 1].revenueBn) || 40
+    : 40;
+  const isFinancial = String(stock?.industry || "").includes("金融");
+
+  const quarterDates = [
+    "2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30",
+    "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30",
+  ];
+
+  const financialStructure = quarterDates.map((date, idx) => {
+    const wave = Math.sin(idx * 0.7) * 1.4;
+    const liabilitiesRatioPct = Number(Math.min(96, Math.max(4, safeDebt + wave - idx * 0.25)).toFixed(2));
+    const equityRatioPct = Number((100 - liabilitiesRatioPct).toFixed(2));
+    const equityMultiplier = Number((100 / Math.max(4, equityRatioPct)).toFixed(2));
+    return { date, equityRatioPct, liabilitiesRatioPct, equityMultiplier };
+  });
+
+  const baseCurrent = isFinancial ? 115 : Math.max(115, 290 - safeDebt * 1.9);
+  const liquidityRatios = quarterDates.map((date, idx) => {
+    const wave = Math.cos(idx * 0.8) * 10;
+    const currentRatioPct = Number(Math.max(85, baseCurrent + wave + idx * 1.8).toFixed(1));
+    const quickRatioPct = Number(Math.max(60, currentRatioPct * (isFinancial ? 0.92 : 0.78)).toFixed(1));
+    return { date, currentRatioPct, quickRatioPct };
+  });
+
+  const nonOpBase = Number(((safeNm - safeOpm * 0.82) * 0.9).toFixed(2));
+  const ltInvBase = isFinancial ? 38 : Math.max(2.5, Math.min(28, safeDebt * 0.18));
+  const nonOpAndLtInv = quarterDates.map((date, idx) => ({
+    date,
+    nonOpIncomeRatioPct: Number((nonOpBase + Math.sin(idx * 1.1) * 3.2).toFixed(2)),
+    ltInvestmentsRatioPct: Number(Math.max(0.5, ltInvBase + Math.cos(idx * 0.6) * 1.1).toFixed(2)),
+  }));
+
+  const qRevBn = latestRevBn * 3;
+  const cashFlowSeries = quarterDates.map((date, idx) => {
+    const scale = 0.88 + idx * 0.025 + Math.sin(idx) * 0.05;
+    const netIncomeBn = Number((qRevBn * (safeNm / 100) * scale).toFixed(2));
+    const operatingBn = Number((netIncomeBn * (1.28 + Math.cos(idx * 0.9) * 0.14)).toFixed(2));
+    const investingBn = Number((-operatingBn * (0.48 + Math.sin(idx * 0.7) * 0.08)).toFixed(2));
+    const financingBn = Number((-operatingBn * 0.24).toFixed(2));
+    const freeCashFlowBn = Number((operatingBn + investingBn).toFixed(2));
+    const opMinusNetIncomeBn = Number((operatingBn - netIncomeBn).toFixed(2));
+    return { date, operatingBn, investingBn, financingBn, freeCashFlowBn, netIncomeBn, opMinusNetIncomeBn };
+  });
+
+  const baseDio = isFinancial ? 0 : 48;
+  const baseDso = isFinancial ? 18 : 42;
+  const baseDpo = isFinancial ? 12 : 34;
+  const cccSeries = quarterDates.map((date, idx) => {
+    const dio = isFinancial ? 0 : Number((baseDio + Math.sin(idx * 0.8) * 5.5).toFixed(1));
+    const dso = Number((baseDso + Math.cos(idx * 0.7) * 4.2).toFixed(1));
+    const dpo = Number((baseDpo + Math.sin(idx * 0.6 + 1) * 3.5).toFixed(1));
+    const ccc = Number((dio + dso - dpo).toFixed(1));
+    return { date, dio, dso, dpo, ccc };
+  });
+
+  return { financialStructure, liquidityRatios, nonOpAndLtInv, cashFlowSeries, cccSeries };
+}
+
 const RAW_SEED = [
   ["2330", "台積電", "上市", "半導體業", 1085, 25, 21.8, 6.4, 1.75, 1120, 780, 6.4, 18.2, 34.2, 4.8, 57.8, 47.5, 40.2, 29.8, 34.5, 49.8, 19.0, 20, 314.0, 0],
   ["2317", "鴻海", "上市", "其他電子業", 198.5, 4.5, 15.6, 1.7, 3.12, 226, 148, 3.1, 11.4, 15.8, -2.1, 6.4, 3.1, 2.5, 11.4, 62.1, 12.7, 6.2, 18, 672.5, 0],
@@ -132,7 +275,8 @@ export function getSeedStocks() {
       netMarginPct, roePct, debtRatioPct, ttmEps, latestCashDividend,
       dividendStreakYears, latestRevBn, stockDiv,
     ] = row;
-    return {
+    const monthlyRevenue = buildMonthlyRevenue(latestRevBn, revenueYoyPct, revenueMomPct);
+    const baseDoc = {
       symbol,
       name,
       market,
@@ -158,12 +302,16 @@ export function getSeedStocks() {
       latestCashDividend,
       dividendStreakYears,
       weeklyPrices: buildWeeklySeries(closePrice, low52w, high52w),
-      monthlyRevenue: buildMonthlyRevenue(latestRevBn, revenueYoyPct, revenueMomPct),
+      monthlyRevenue,
       quarterlyFinancials: buildQuarters(grossMarginPct, operatingMarginPct, netMarginPct, ttmEps),
       dupont: buildDupontFromMetrics(netMarginPct, roePct, debtRatioPct),
       annualDividends: buildDividends(latestCashDividend, stockDiv),
       source: "baseline",
       updatedAt,
+    };
+    return {
+      ...baseDoc,
+      ...buildExtendedAnalyticsFromMetrics(baseDoc),
     };
   });
 }

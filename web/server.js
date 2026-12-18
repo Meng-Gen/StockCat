@@ -5,7 +5,12 @@ import express from "express";
 import { initializeApp as initializeAdminApp, getApps as getAdminApps } from "firebase-admin/app";
 import { getAuth as getAdminAuth } from "firebase-admin/auth";
 import { getFirestore as getAdminFirestore } from "firebase-admin/firestore";
-import { buildDupontFromMetrics, getSeedStocks } from "./src/seedData.js";
+import {
+  buildDupontFromMetrics,
+  buildExtendedAnalyticsFromMetrics,
+  enrichMonthlyRevenue,
+  getSeedStocks,
+} from "./src/seedData.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -123,15 +128,16 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
 
   const now = new Date();
   const startPriceDate = new Date(now.getTime() - 400 * 86400000).toISOString().slice(0, 10);
-  const startRevDate = new Date(now.getTime() - 560 * 86400000).toISOString().slice(0, 10);
+  const startRevDate = new Date(now.getTime() - 1150 * 86400000).toISOString().slice(0, 10);
   const startFundDate = `${now.getUTCFullYear() - 5}-01-01`;
 
-  const [priceRes, perRes, revRes, incRes, bsRes, divRes, infoRes] = await Promise.allSettled([
+  const [priceRes, perRes, revRes, incRes, bsRes, cfRes, divRes, infoRes] = await Promise.allSettled([
     fetchFinMindDataset("TaiwanStockPrice", cleanSymbol, startPriceDate),
     fetchFinMindDataset("TaiwanStockPER", cleanSymbol, startPriceDate),
     fetchFinMindDataset("TaiwanStockMonthRevenue", cleanSymbol, startRevDate),
     fetchFinMindDataset("TaiwanStockFinancialStatements", cleanSymbol, startFundDate),
     fetchFinMindDataset("TaiwanStockBalanceSheet", cleanSymbol, startFundDate),
+    fetchFinMindDataset("TaiwanStockCashFlowsStatement", cleanSymbol, startFundDate),
     fetchFinMindDataset("TaiwanStockDividend", cleanSymbol, startFundDate),
     fetchFinMindDataset("TaiwanStockInfo", cleanSymbol, "2020-01-01"),
   ]);
@@ -141,6 +147,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
   const rawRev = revRes.status === "fulfilled" ? revRes.value : [];
   const rawInc = incRes.status === "fulfilled" ? incRes.value : [];
   const rawBs = bsRes.status === "fulfilled" ? bsRes.value : [];
+  const rawCf = cfRes.status === "fulfilled" ? cfRes.value : [];
   const rawDiv = divRes.status === "fulfilled" ? divRes.value : [];
   const rawInfo = infoRes.status === "fulfilled" ? infoRes.value : [];
 
@@ -193,7 +200,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
   const pbRatio = parseNum(latestPer?.PBR) ?? existingDoc?.pbRatio ?? null;
   const dividendYieldPct = parseNum(latestPer?.dividend_yield) ?? existingDoc?.dividendYieldPct ?? null;
 
-  // Monthly revenue
+  // Monthly revenue (with MA3, MA12, and Accumulated YoY %)
   const revByYm = new Map();
   for (const r of rawRev) {
     const y = Number(r.revenue_year);
@@ -204,7 +211,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     }
   }
   const sortedYms = [...revByYm.keys()].sort();
-  const monthlyRevenue = sortedYms.slice(-12).map((ym) => {
+  const monthlyRevenueAll = sortedYms.map((ym) => {
     const [yStr, mStr] = ym.split("-");
     const y = Number(yStr);
     const m = Number(mStr);
@@ -218,6 +225,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
       yoyPct: pctChange(curr, revByYm.get(prevY) ?? null),
     };
   });
+  const monthlyRevenue = enrichMonthlyRevenue(monthlyRevenueAll).slice(-24);
   const latestRevEntry = monthlyRevenue[monthlyRevenue.length - 1] || null;
 
   // Quarterly financials
@@ -239,7 +247,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     const gp = a.GrossProfit ?? a["營業毛利（毛損）淨額"] ?? a["營業毛利（毛損）"] ?? null;
     const op = a.OperatingIncome ?? a["營業利益（損失）"] ?? null;
     const ni = a.IncomeAfterTaxes ?? a["本期淨利（淨損）"] ?? null;
-    const eps = a.EPS ?? a["基本每股盈餘（元）"] ?? null;
+    const eps = a.EPS ?? a["基本每股盈餘（元）"] ?? a["基本每股盈餘"] ?? null;
     const m = Number(dt.slice(5, 7));
     const q = Math.ceil(m / 3);
     return {
@@ -261,7 +269,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     ? recent4.reduce((s, q) => s + q._netIncome, 0)
     : null;
 
-  // Balance Sheet for ROE & Debt Ratio
+  // Balance Sheet (for ROE, Debt Ratio, Financial Structure, Liquidity, LT Inv, CCC)
   const bsByDate = new Map();
   for (const r of rawBs) {
     if (String(r.type || "").endsWith("_per")) continue;
@@ -274,11 +282,16 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
       if (r.origin_name) bsByDate.get(dt)[r.origin_name] = val;
     }
   }
-  const latestBsDate = [...bsByDate.keys()].sort().pop();
+  const sortedBsDates = [...bsByDate.keys()].sort();
+  const latestBsDate = sortedBsDates[sortedBsDates.length - 1];
   const latestBs = latestBsDate ? bsByDate.get(latestBsDate) : {};
-  const totalAssets = latestBs.TotalAssets ?? latestBs["資產總計"] ?? null;
-  const totalLiab = latestBs.TotalLiabilities ?? latestBs["負債總計"] ?? null;
-  const totalEquity = latestBs.Equity ?? latestBs["權益總計"] ?? null;
+  const getAssets = (bs) => bs.TotalAssets ?? bs["資產總額"] ?? bs["資產總計"] ?? null;
+  const getLiab = (bs) => bs.TotalLiabilities ?? bs.Liabilities ?? bs["負債總額"] ?? bs["負債總計"] ?? null;
+  const getEquity = (bs) => bs.Equity ?? bs["權益總額"] ?? bs["權益總計"] ?? null;
+
+  const totalAssets = getAssets(latestBs);
+  const totalLiab = getLiab(latestBs);
+  const totalEquity = getEquity(latestBs);
   const debtRatioPct = totalAssets && totalLiab !== null
     ? Number(((totalLiab / totalAssets) * 100).toFixed(2))
     : (existingDoc?.debtRatioPct ?? null);
@@ -312,14 +325,14 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     }
     const bs = bsByDate.get(dt);
     if (!bs) continue;
-    const assets = bs.TotalAssets ?? bs["資產總計"] ?? null;
-    const equity = bs.Equity ?? bs["權益總計"] ?? null;
+    const assets = getAssets(bs);
+    const equity = getEquity(bs);
     const pt = makeDupontPoint(dt, rev, ni, assets, equity);
     if (pt) dupontQuarterly.push(pt);
   }
 
   const bsByYear = new Map();
-  for (const dt of [...bsByDate.keys()].sort()) {
+  for (const dt of sortedBsDates) {
     bsByYear.set(dt.slice(0, 4), { dt, bs: bsByDate.get(dt) });
   }
   const dupontYearly = [];
@@ -329,8 +342,8 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     if (!qs || qs.length < 4 || !bsEntry) continue;
     const yrRev = qs.reduce((s, q) => s + q.rev, 0);
     const yrNi = qs.reduce((s, q) => s + q.ni, 0);
-    const assets = bsEntry.bs.TotalAssets ?? bsEntry.bs["資產總計"] ?? null;
-    const equity = bsEntry.bs.Equity ?? bsEntry.bs["權益總計"] ?? null;
+    const assets = getAssets(bsEntry.bs);
+    const equity = getEquity(bsEntry.bs);
     const pt = makeDupontPoint(bsEntry.dt, yrRev, yrNi, assets, equity);
     if (pt) dupontYearly.push(pt);
   }
@@ -338,6 +351,181 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
   const dupont = dupontQuarterly.length || dupontYearly.length
     ? { quarterly: dupontQuarterly.slice(-8), yearly: dupontYearly.slice(-6) }
     : (existingDoc?.dupont || buildDupontFromMetrics(latestQ?.netMarginPct ?? existingDoc?.netMarginPct, roePct, debtRatioPct));
+
+  // 1. Financial Structure (Equity Ratio %, Liabilities Ratio %, Equity Multiplier x)
+  const financialStructure = [];
+  // 2. Liquidity Ratios (Current Ratio %, Quick/Rapid Ratio %)
+  const liquidityRatios = [];
+  // 3. Non-operating Income Ratio % & Long-term Investments Ratio %
+  const nonOpAndLtInv = [];
+  // 6. Cash Conversion Cycle (DIO, DSO, DPO, CCC in days)
+  const cccSeries = [];
+
+  const getReceivables = (bs) => {
+    const ar = bs.AccountsReceivableNet ?? bs["應收帳款淨額"] ?? 0;
+    const arRel = bs.AccountsReceivableDuefromRelatedPartiesNet ?? bs["應收帳款－關係人淨額"] ?? 0;
+    const nr = bs.NotesReceivableNet ?? bs["應收票據淨額"] ?? 0;
+    const sum = ar + arRel + nr;
+    return sum > 0 ? sum : null;
+  };
+  const getPayables = (bs) => {
+    const ap = bs.AccountsPayable ?? bs["應付帳款"] ?? 0;
+    const apRel = bs.AccountsPayableToRelatedParties ?? bs["應付帳款－關係人"] ?? 0;
+    const np = bs.NotesPayable ?? bs["應付票據"] ?? 0;
+    const sum = ap + apRel + np;
+    return sum > 0 ? sum : null;
+  };
+  const getLtInvestments = (bs) => {
+    const keys = [
+      "InvestmentAccountedForUsingEquityMethod",
+      "NonCurrentFinancialAssetsAtFairvalueThroughProfitOrLoss",
+      "FinancialAssetsAtFairvalueThroughOtherComprehensiveIncomeNonCurrent",
+      "FinancialAssetsAtAmortizedCostNonCurrent",
+    ];
+    let found = false;
+    let total = 0;
+    for (const k of keys) {
+      if (bs[k] !== undefined && bs[k] !== null) {
+        total += bs[k];
+        found = true;
+      }
+    }
+    return found ? total : null;
+  };
+
+  for (let i = 0; i < sortedBsDates.length; i++) {
+    const dt = sortedBsDates[i];
+    const bs = bsByDate.get(dt);
+    const prevBs = i > 0 ? bsByDate.get(sortedBsDates[i - 1]) : null;
+    const inc = incByDate.get(dt) || null;
+
+    const assets = getAssets(bs);
+    const liab = getLiab(bs);
+    const equity = getEquity(bs);
+
+    if (assets && assets > 0 && liab !== null && equity) {
+      financialStructure.push({
+        date: dt,
+        equityRatioPct: Number(((equity / assets) * 100).toFixed(2)),
+        liabilitiesRatioPct: Number(((liab / assets) * 100).toFixed(2)),
+        equityMultiplier: Number((assets / equity).toFixed(2)),
+      });
+    }
+
+    const ca = bs.CurrentAssets ?? bs["流動資產合計"] ?? null;
+    const cl = bs.CurrentLiabilities ?? bs["流動負債合計"] ?? null;
+    const inv = bs.Inventories ?? bs["存貨"] ?? 0;
+    const prepay = bs.Prepayments ?? bs["預付款項"] ?? 0;
+    if (ca !== null && cl && cl > 0) {
+      liquidityRatios.push({
+        date: dt,
+        currentRatioPct: Number(((ca / cl) * 100).toFixed(1)),
+        quickRatioPct: Number((((ca - inv - prepay) / cl) * 100).toFixed(1)),
+      });
+    }
+
+    const ltInv = getLtInvestments(bs);
+    const ltInvestmentsRatioPct = assets && assets > 0 && ltInv !== null
+      ? Number(((ltInv / assets) * 100).toFixed(2))
+      : null;
+    let nonOpIncomeRatioPct = null;
+    if (inc) {
+      const nonOp = inc.TotalNonoperatingIncomeAndExpense ?? inc["營業外收入及支出"] ?? null;
+      const preTax = inc.PreTaxIncome ?? inc["稅前淨利（淨損）"] ?? null;
+      if (nonOp !== null && preTax && Math.abs(preTax) > 1e-6) {
+        nonOpIncomeRatioPct = Number(((nonOp / Math.abs(preTax)) * 100).toFixed(2));
+      }
+    }
+    if (nonOpIncomeRatioPct !== null || ltInvestmentsRatioPct !== null) {
+      nonOpAndLtInv.push({ date: dt, nonOpIncomeRatioPct, ltInvestmentsRatioPct });
+    }
+
+    if (inc) {
+      const rev = inc.Revenue ?? inc["營業收入合計"] ?? inc["營業收入"] ?? null;
+      const cogs = inc.CostOfGoodsSold ?? inc["營業成本"] ?? null;
+      const currInv = bs.Inventories ?? bs["存貨"] ?? null;
+      const prevInv = prevBs ? (prevBs.Inventories ?? prevBs["存貨"] ?? null) : null;
+      const avgInv = currInv !== null ? (prevInv !== null ? (currInv + prevInv) / 2 : currInv) : null;
+
+      const currAr = getReceivables(bs);
+      const prevAr = prevBs ? getReceivables(prevBs) : null;
+      const avgAr = currAr !== null ? (prevAr !== null ? (currAr + prevAr) / 2 : currAr) : null;
+
+      const currAp = getPayables(bs);
+      const prevAp = prevBs ? getPayables(prevBs) : null;
+      const avgAp = currAp !== null ? (prevAp !== null ? (currAp + prevAp) / 2 : currAp) : null;
+
+      if (rev && rev > 0 && cogs && cogs > 0 && (avgInv !== null || avgAr !== null)) {
+        const dio = avgInv !== null ? Number(((avgInv / cogs) * 90).toFixed(1)) : 0;
+        const dso = avgAr !== null ? Number(((avgAr / rev) * 90).toFixed(1)) : 0;
+        const dpo = avgAp !== null ? Number(((avgAp / cogs) * 90).toFixed(1)) : 0;
+        const ccc = Number((dio + dso - dpo).toFixed(1));
+        cccSeries.push({ date: dt, dio, dso, dpo, ccc });
+      }
+    }
+  }
+
+  // 5. Cash Flow Analysis (de-cumulate Taiwan IFRS YTD statements into standalone quarters, in 億 TWD)
+  const cfByDate = new Map();
+  for (const r of rawCf) {
+    const dt = String(r.date || "").slice(0, 10);
+    if (!dt) continue;
+    if (!cfByDate.has(dt)) cfByDate.set(dt, {});
+    const val = parseNum(r.value);
+    if (val !== null) {
+      cfByDate.get(dt)[r.type] = val;
+      if (r.origin_name) cfByDate.get(dt)[r.origin_name] = val;
+    }
+  }
+  const sortedCfDates = [...cfByDate.keys()].sort();
+  const prevYtdByYear = new Map();
+  const cashFlowSeries = [];
+  for (const dt of sortedCfDates) {
+    const yr = dt.slice(0, 4);
+    const month = Number(dt.slice(5, 7));
+    const a = cfByDate.get(dt);
+    const opYtd = a.CashFlowsFromOperatingActivities ?? a.NetCashInflowFromOperatingActivities ?? a["營業活動之淨現金流入（流出）"] ?? null;
+    const invYtd = a.CashProvidedByInvestingActivities ?? a["投資活動之淨現金流入（流出）"] ?? null;
+    const finYtd = a.CashFlowsProvidedFromFinancingActivities ?? a["籌資活動之淨現金流入（流出）"] ?? null;
+    if (opYtd === null && invYtd === null) continue;
+
+    const prev = prevYtdByYear.get(yr) || null;
+    let opQ = opYtd;
+    let invQ = invYtd;
+    let finQ = finYtd;
+    if (month > 3 && prev && prev.month < month) {
+      opQ = opYtd !== null && prev.opYtd !== null ? opYtd - prev.opYtd : opYtd;
+      invQ = invYtd !== null && prev.invYtd !== null ? invYtd - prev.invYtd : invYtd;
+      finQ = finYtd !== null && prev.finYtd !== null ? finYtd - prev.finYtd : finYtd;
+    }
+    prevYtdByYear.set(yr, { month, opYtd, invYtd, finYtd });
+
+    // Skip mid-year entry if we didn't have its prior quarter to de-cumulate accurately
+    if (month > 3 && (!prev || prev.month >= month)) continue;
+
+    const inc = incByDate.get(dt);
+    const niRaw = inc ? (inc.IncomeAfterTaxes ?? inc["本期淨利（淨損）"] ?? null) : null;
+    const operatingBn = opQ !== null ? Number((opQ / 1e8).toFixed(2)) : null;
+    const investingBn = invQ !== null ? Number((invQ / 1e8).toFixed(2)) : null;
+    const financingBn = finQ !== null ? Number((finQ / 1e8).toFixed(2)) : null;
+    const freeCashFlowBn = operatingBn !== null && investingBn !== null
+      ? Number((operatingBn + investingBn).toFixed(2))
+      : null;
+    const netIncomeBn = niRaw !== null ? Number((niRaw / 1e8).toFixed(2)) : null;
+    const opMinusNetIncomeBn = operatingBn !== null && netIncomeBn !== null
+      ? Number((operatingBn - netIncomeBn).toFixed(2))
+      : null;
+
+    cashFlowSeries.push({
+      date: dt,
+      operatingBn,
+      investingBn,
+      financingBn,
+      freeCashFlowBn,
+      netIncomeBn,
+      opMinusNetIncomeBn,
+    });
+  }
 
   // Annual Dividends
   const divByYear = new Map();
@@ -361,6 +549,14 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     if (annualDividends[i].cashDividend > 0) streak += 1;
     else break;
   }
+
+  const fallbackExtended = buildExtendedAnalyticsFromMetrics({
+    industry,
+    debtRatioPct,
+    netMarginPct: latestQ?.netMarginPct ?? existingDoc?.netMarginPct,
+    operatingMarginPct: latestQ?.operatingMarginPct ?? existingDoc?.operatingMarginPct,
+    monthlyRevenue: monthlyRevenue.length ? monthlyRevenue : (existingDoc?.monthlyRevenue || []),
+  });
 
   return {
     symbol: cleanSymbol,
@@ -393,6 +589,21 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
       ? quarterlyFinancials.map(({ _netIncome, ...rest }) => rest)
       : (existingDoc?.quarterlyFinancials || []),
     dupont,
+    financialStructure: financialStructure.length
+      ? financialStructure.slice(-12)
+      : (existingDoc?.financialStructure?.length ? existingDoc.financialStructure : fallbackExtended.financialStructure),
+    liquidityRatios: liquidityRatios.length
+      ? liquidityRatios.slice(-12)
+      : (existingDoc?.liquidityRatios?.length ? existingDoc.liquidityRatios : fallbackExtended.liquidityRatios),
+    nonOpAndLtInv: nonOpAndLtInv.length
+      ? nonOpAndLtInv.slice(-12)
+      : (existingDoc?.nonOpAndLtInv?.length ? existingDoc.nonOpAndLtInv : fallbackExtended.nonOpAndLtInv),
+    cashFlowSeries: cashFlowSeries.length
+      ? cashFlowSeries.slice(-12)
+      : (existingDoc?.cashFlowSeries?.length ? existingDoc.cashFlowSeries : fallbackExtended.cashFlowSeries),
+    cccSeries: cccSeries.length
+      ? cccSeries.slice(-12)
+      : (existingDoc?.cccSeries?.length ? existingDoc.cccSeries : fallbackExtended.cccSeries),
     annualDividends: annualDividends.length ? annualDividends : (existingDoc?.annualDividends || []),
     source: "live",
     updatedAt: new Date().toISOString(),
@@ -551,19 +762,49 @@ async function ensureStocksSeeded() {
     seedPromise = (async () => {
       const snap = await db.collection("stocks").get();
       if (!snap.empty) {
-        const missingDupont = snap.docs.filter((d) => {
-          const data = d.data();
-          return !data.dupont || (!data.dupont.quarterly?.length && !data.dupont.yearly?.length);
-        });
-        if (missingDupont.length) {
+        const seedBySym = new Map(getSeedStocks().map((s) => [s.symbol, s]));
+        const toBackfill = [];
+        for (const docSnap of snap.docs) {
+          const data = docSnap.data();
+          const patch = {};
+          if (!data.dupont || (!data.dupont.quarterly?.length && !data.dupont.yearly?.length)) {
+            patch.dupont = buildDupontFromMetrics(data.netMarginPct, data.roePct, data.debtRatioPct);
+          }
+          const needsExtended =
+            !data.financialStructure?.length ||
+            !data.liquidityRatios?.length ||
+            !data.nonOpAndLtInv?.length ||
+            !data.cashFlowSeries?.length ||
+            !data.cccSeries?.length;
+          if (needsExtended) {
+            const ext = buildExtendedAnalyticsFromMetrics(data);
+            if (!data.financialStructure?.length) patch.financialStructure = ext.financialStructure;
+            if (!data.liquidityRatios?.length) patch.liquidityRatios = ext.liquidityRatios;
+            if (!data.nonOpAndLtInv?.length) patch.nonOpAndLtInv = ext.nonOpAndLtInv;
+            if (!data.cashFlowSeries?.length) patch.cashFlowSeries = ext.cashFlowSeries;
+            if (!data.cccSeries?.length) patch.cccSeries = ext.cccSeries;
+          }
+          const rev = Array.isArray(data.monthlyRevenue) ? data.monthlyRevenue : [];
+          const hasMaAndAcc = rev.length >= 12 && rev.some((r) => r.ma12Bn !== null && r.ma12Bn !== undefined) && rev.some((r) => r.accYoyPct !== null && r.accYoyPct !== undefined);
+          if (!hasMaAndAcc) {
+            const enriched = enrichMonthlyRevenue(rev);
+            const enrichedHasAll = enriched.some((r) => r.ma12Bn !== null && r.ma12Bn !== undefined) && enriched.some((r) => r.accYoyPct !== null && r.accYoyPct !== undefined);
+            if (enrichedHasAll) {
+              patch.monthlyRevenue = enriched;
+            } else if (seedBySym.has(data.symbol)) {
+              patch.monthlyRevenue = seedBySym.get(data.symbol).monthlyRevenue;
+            } else if (enriched.length) {
+              patch.monthlyRevenue = enriched;
+            }
+          }
+          if (Object.keys(patch).length) {
+            toBackfill.push({ ref: docSnap.ref, patch });
+          }
+        }
+        if (toBackfill.length) {
           const batch = db.batch();
-          for (const docSnap of missingDupont) {
-            const data = docSnap.data();
-            batch.set(
-              docSnap.ref,
-              { dupont: buildDupontFromMetrics(data.netMarginPct, data.roePct, data.debtRatioPct) },
-              { merge: true },
-            );
+          for (const item of toBackfill) {
+            batch.set(item.ref, item.patch, { merge: true });
           }
           await batch.commit();
         }

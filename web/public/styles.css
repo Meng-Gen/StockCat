@@ -293,7 +293,7 @@ body {
 }
 
 .app-shell {
-  max-width: 1680px;
+  max-width: 1920px;
   margin: 0 auto;
   padding: 14px 20px 40px 132px;
   min-height: calc(100vh - 64px);
@@ -852,11 +852,11 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Full-width Detail 2-Column Body: Wide Charts Left, Metrics & Thesis Right */
+/* Full-width Detail 2-Column Body: Extra-Wide Charts Left, Compact Metrics & Thesis Right */
 .detail-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(340px, 0.95fr);
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 18px;
   align-items: start;
 }
 
@@ -915,26 +915,26 @@ body {
 .metric-tiles {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 14px;
+  gap: 6px;
+  margin-bottom: 12px;
 }
 
 .tile {
   background: var(--surface-2);
   border-radius: 8px;
-  padding: 9px 11px;
+  padding: 7px 9px;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
 .tile span {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--muted);
 }
 
 .tile strong {
-  font-size: 16px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -955,8 +955,8 @@ body {
   color: var(--muted);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 7px 12px;
-  font-size: 13px;
+  padding: 6px 10px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -1019,8 +1019,8 @@ body {
   background: #0f172a;
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 12px;
-  height: 420px;
+  padding: 14px;
+  height: clamp(520px, 64vh, 760px);
   position: relative;
 }
 
@@ -1060,7 +1060,7 @@ body {
     grid-template-columns: 1fr;
   }
   .chart-canvas-wrap {
-    height: 340px;
+    height: 460px;
   }
 }
 

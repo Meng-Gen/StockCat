@@ -72,6 +72,7 @@ const state = {
   selectedSymbol: null,
   activeChart: "dupont",
   dupontPeriod: "quarterly",
+  revenueMode: "ma",
   sidebarExpanded: false,
   sidebarPinned: false,
   watchlistOnly: false,
@@ -149,6 +150,8 @@ const els = {
   tileDiv: document.getElementById("tileDiv"),
   dupontControls: document.getElementById("dupontControls"),
   dupontFormula: document.getElementById("dupontFormula"),
+  dupontPeriodToggle: document.getElementById("dupontPeriodToggle"),
+  revenueModeToggle: document.getElementById("revenueModeToggle"),
   detailChartCanvas: document.getElementById("detailChart"),
   thesisForm: document.getElementById("thesisForm"),
   thesisTargetPrice: document.getElementById("thesisTargetPrice"),
@@ -647,25 +650,61 @@ function renderDetail() {
   renderChart(stock);
 }
 
+function makeGuidesPlugin(guides = []) {
+  return {
+    id: "horizontalGuides",
+    afterDatasetsDraw(chart) {
+      if (!guides.length) return;
+      const { ctx, chartArea, scales } = chart;
+      if (!chartArea) return;
+      ctx.save();
+      for (const g of guides) {
+        const axis = scales[g.axis || "y"];
+        if (!axis) continue;
+        const yPos = axis.getPixelForValue(g.value);
+        if (yPos < chartArea.top - 2 || yPos > chartArea.bottom + 2) continue;
+        ctx.beginPath();
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = g.color || "rgba(148, 163, 184, 0.5)";
+        ctx.moveTo(chartArea.left, yPos);
+        ctx.lineTo(chartArea.right, yPos);
+        ctx.stroke();
+        if (g.label) {
+          ctx.setLineDash([]);
+          ctx.fillStyle = g.color || "#94a3b8";
+          ctx.font = "600 10px system-ui, sans-serif";
+          ctx.textAlign = "right";
+          ctx.fillText(g.label, chartArea.right - 4, yPos - 4);
+        }
+      }
+      ctx.restore();
+    },
+  };
+}
+
 function renderChart(stock) {
   if (state.chartInstance) {
     state.chartInstance.destroy();
     state.chartInstance = null;
   }
 
-  const isDupont = state.activeChart === "dupont";
-  els.dupontControls.classList.toggle("hidden", !isDupont);
+  const active = state.activeChart;
+  const showInfoBar = ["dupont", "structure", "liquidity", "nonop", "revenue", "cashflow", "ccc"].includes(active);
+  els.dupontControls.classList.toggle("hidden", !showInfoBar);
+  if (els.dupontPeriodToggle) els.dupontPeriodToggle.classList.toggle("hidden", active !== "dupont");
+  if (els.revenueModeToggle) els.revenueModeToggle.classList.toggle("hidden", active !== "revenue");
 
   const ctx = els.detailChartCanvas.getContext("2d");
   const commonScales = {
-    x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "rgba(148,163,184,0.08)" } },
+    x: { ticks: { color: "#94a3b8", maxTicksLimit: 10 }, grid: { color: "rgba(148,163,184,0.08)" } },
     y: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.1)" } },
   };
   const commonPlugins = {
     legend: { labels: { color: "#cbd5e1", boxWidth: 12, font: { size: 11 } } },
   };
 
-  if (isDupont) {
+  if (active === "dupont") {
     const dupontData = stock.dupont || { quarterly: [], yearly: [] };
     let series = dupontData[state.dupontPeriod] || [];
     if (!series.length) {
@@ -786,7 +825,503 @@ function renderChart(stock) {
         },
       },
     });
-  } else if (state.activeChart === "weekly") {
+  } else if (active === "structure") {
+    const series = stock.financialStructure || [];
+    const latest = series[series.length - 1];
+    els.dupontFormula.innerHTML = latest
+      ? `Equity Ratio <strong>${fmtNum(latest.equityRatioPct, "%")}</strong> · ` +
+        `Liabilities Ratio <strong>${fmtNum(latest.liabilitiesRatioPct, "%")}</strong> · ` +
+        `Equity Multiplier <strong>${fmtNum(latest.equityMultiplier, "x")}</strong> ` +
+        `(${latest.date})`
+      : "No Financial Structure data yet — click Sync Live Data.";
+
+    state.chartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: series.map((d) => d.date),
+        datasets: [
+          {
+            label: "Equity Ratio 權益比 (%)",
+            data: series.map((d) => d.equityRatioPct),
+            borderColor: "#34d399",
+            backgroundColor: "rgba(52, 211, 153, 0.12)",
+            fill: true,
+            tension: 0.2,
+            pointRadius: 3.5,
+            yAxisID: "y",
+          },
+          {
+            label: "Liabilities Ratio 負債比 (%)",
+            data: series.map((d) => d.liabilitiesRatioPct),
+            borderColor: "#f87171",
+            backgroundColor: "rgba(248, 113, 113, 0.1)",
+            fill: true,
+            tension: 0.2,
+            pointRadius: 3.5,
+            yAxisID: "y",
+          },
+          {
+            label: "Equity Multiplier 權益乘數 (x)",
+            data: series.map((d) => d.equityMultiplier),
+            borderColor: "#a78bfa",
+            borderDash: [5, 3],
+            tension: 0.2,
+            pointRadius: 3.5,
+            yAxisID: "yEm",
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          ...commonPlugins,
+          tooltip: {
+            callbacks: {
+              label: (item) => {
+                const suffix = item.dataset.yAxisID === "yEm" ? "x" : "%";
+                return `${item.dataset.label}: ${fmtNum(item.parsed.y, suffix)}`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: commonScales.x,
+          y: {
+            position: "left",
+            min: 0,
+            max: 100,
+            ticks: { color: "#94a3b8", callback: (v) => `${v}%` },
+            grid: { color: "rgba(148,163,184,0.1)" },
+            title: { display: true, text: "Ratio (%)", color: "#94a3b8", font: { size: 10 } },
+          },
+          yEm: {
+            position: "right",
+            ticks: { color: "#a78bfa", callback: (v) => `${v}x` },
+            grid: { drawOnChartArea: false },
+            title: { display: true, text: "Equity Multiplier (x)", color: "#a78bfa", font: { size: 10 } },
+          },
+        },
+      },
+      plugins: [makeGuidesPlugin([{ value: 50, color: "rgba(251, 191, 36, 0.55)", label: "50% guideline" }])],
+    });
+  } else if (active === "liquidity") {
+    const series = stock.liquidityRatios || [];
+    const latest = series[series.length - 1];
+    els.dupontFormula.innerHTML = latest
+      ? `Current Ratio 流動比 <strong>${fmtNum(latest.currentRatioPct, "%")}</strong> (target ≥ 200%) · ` +
+        `Quick Ratio 速動比 <strong>${fmtNum(latest.quickRatioPct, "%")}</strong> (target ≥ 100%) · ` +
+        `${latest.date}`
+      : "No Liquidity Ratio data yet — click Sync Live Data.";
+
+    state.chartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: series.map((d) => d.date),
+        datasets: [
+          {
+            label: "Current Ratio 流動比率 (%)",
+            data: series.map((d) => d.currentRatioPct),
+            borderColor: "#38bdf8",
+            backgroundColor: "rgba(56, 189, 248, 0.14)",
+            fill: true,
+            tension: 0.2,
+            pointRadius: 3.5,
+          },
+          {
+            label: "Quick Ratio 速動比率 (%)",
+            data: series.map((d) => d.quickRatioPct),
+            borderColor: "#fbbf24",
+            backgroundColor: "rgba(251, 191, 36, 0.08)",
+            fill: false,
+            tension: 0.2,
+            pointRadius: 3.5,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          ...commonPlugins,
+          tooltip: {
+            callbacks: { label: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y, "%")}` },
+          },
+        },
+        scales: {
+          x: commonScales.x,
+          y: {
+            suggestedMin: 0,
+            ticks: { color: "#94a3b8", callback: (v) => `${v}%` },
+            grid: { color: "rgba(148,163,184,0.1)" },
+            title: { display: true, text: "Ratio (%)", color: "#94a3b8", font: { size: 10 } },
+          },
+        },
+      },
+      plugins: [
+        makeGuidesPlugin([
+          { value: 200, color: "rgba(52, 211, 153, 0.6)", label: "200% Current" },
+          { value: 100, color: "rgba(251, 191, 36, 0.6)", label: "100% Quick" },
+        ]),
+      ],
+    });
+  } else if (active === "nonop") {
+    const series = stock.nonOpAndLtInv || [];
+    const latest = series[series.length - 1];
+    els.dupontFormula.innerHTML = latest
+      ? `Non-op Income Ratio 業外佔稅前淨利比 <strong>${fmtNum(latest.nonOpIncomeRatioPct, "%")}</strong> · ` +
+        `Long-term Inv / Assets 長投佔總資產比 <strong>${fmtNum(latest.ltInvestmentsRatioPct, "%")}</strong> · ` +
+        `${latest.date}`
+      : "No Non-op / Long-term Inv. data yet — click Sync Live Data.";
+
+    state.chartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: series.map((d) => d.date),
+        datasets: [
+          {
+            label: "Non-op Income Ratio 業外收支比 (%)",
+            data: series.map((d) => d.nonOpIncomeRatioPct),
+            borderColor: "#f472b6",
+            backgroundColor: "#f472b6",
+            tension: 0.2,
+            pointRadius: 3.5,
+            yAxisID: "y",
+          },
+          {
+            label: "Long-term Investments / Assets 長投佔比 (%)",
+            data: series.map((d) => d.ltInvestmentsRatioPct),
+            borderColor: "#38bdf8",
+            backgroundColor: "rgba(56, 189, 248, 0.14)",
+            fill: true,
+            tension: 0.2,
+            pointRadius: 3.5,
+            yAxisID: "yLt",
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          ...commonPlugins,
+          tooltip: {
+            callbacks: { label: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y, "%")}` },
+          },
+        },
+        scales: {
+          x: commonScales.x,
+          y: {
+            position: "left",
+            ticks: { color: "#f472b6", callback: (v) => `${v}%` },
+            grid: { color: "rgba(148,163,184,0.1)" },
+            title: { display: true, text: "Non-op Income (%)", color: "#f472b6", font: { size: 10 } },
+          },
+          yLt: {
+            position: "right",
+            suggestedMin: 0,
+            ticks: { color: "#38bdf8", callback: (v) => `${v}%` },
+            grid: { drawOnChartArea: false },
+            title: { display: true, text: "LT Investments / Assets (%)", color: "#38bdf8", font: { size: 10 } },
+          },
+        },
+      },
+      plugins: [makeGuidesPlugin([{ value: 0, axis: "y", color: "rgba(148, 163, 184, 0.55)", label: "0%" }])],
+    });
+  } else if (active === "revenue") {
+    const rev = stock.monthlyRevenue || [];
+    const latest = rev[rev.length - 1];
+    els.dupontFormula.innerHTML = latest
+      ? `Rev <strong>${fmtNum(latest.revenueBn)} 億</strong> · ` +
+        `MA3 <strong>${fmtNum(latest.ma3Bn)} 億</strong> · ` +
+        `MA12 <strong>${fmtNum(latest.ma12Bn)} 億</strong> · ` +
+        `YoY <strong>${fmtSigned(latest.yoyPct, "%")}</strong> · ` +
+        `Acc. YoY <strong>${fmtSigned(latest.accYoyPct, "%")}</strong> (${latest.month})`
+      : "No monthly revenue data yet.";
+
+    if (state.revenueMode === "ma") {
+      state.chartInstance = new Chart(ctx, {
+        data: {
+          labels: rev.map((r) => r.month),
+          datasets: [
+            {
+              type: "bar",
+              label: "Monthly Revenue (億 TWD)",
+              data: rev.map((r) => r.revenueBn),
+              backgroundColor: "rgba(56, 189, 248, 0.35)",
+              borderColor: "rgba(56, 189, 248, 0.65)",
+              borderWidth: 1,
+            },
+            {
+              type: "line",
+              label: "MA3 (3M Avg)",
+              data: rev.map((r) => r.ma3Bn),
+              borderColor: "#fbbf24",
+              backgroundColor: "#fbbf24",
+              borderWidth: 2.2,
+              tension: 0.25,
+              pointRadius: 2.5,
+            },
+            {
+              type: "line",
+              label: "MA12 (12M Avg)",
+              data: rev.map((r) => r.ma12Bn),
+              borderColor: "#a78bfa",
+              backgroundColor: "#a78bfa",
+              borderWidth: 2.2,
+              borderDash: [5, 3],
+              tension: 0.25,
+              pointRadius: 2.5,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            ...commonPlugins,
+            tooltip: {
+              callbacks: { label: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y)} 億` },
+            },
+          },
+          scales: {
+            x: commonScales.x,
+            y: {
+              ...commonScales.y,
+              title: { display: true, text: "Revenue (億 TWD)", color: "#94a3b8", font: { size: 10 } },
+            },
+          },
+        },
+      });
+    } else if (state.revenueMode === "acc") {
+      state.chartInstance = new Chart(ctx, {
+        data: {
+          labels: rev.map((r) => r.month),
+          datasets: [
+            {
+              type: "bar",
+              label: "Acc. YoY 累計營收年增率 (%)",
+              data: rev.map((r) => r.accYoyPct),
+              backgroundColor: rev.map((r) =>
+                (r.accYoyPct ?? 0) >= 0 ? "rgba(52, 211, 153, 0.6)" : "rgba(248, 113, 113, 0.6)",
+              ),
+              borderRadius: 3,
+            },
+            {
+              type: "line",
+              label: "Monthly YoY 單月年增率 (%)",
+              data: rev.map((r) => r.yoyPct),
+              borderColor: "#fbbf24",
+              backgroundColor: "#fbbf24",
+              tension: 0.25,
+              pointRadius: 2.5,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            ...commonPlugins,
+            tooltip: {
+              callbacks: { label: (item) => `${item.dataset.label}: ${fmtSigned(item.parsed.y, "%")}` },
+            },
+          },
+          scales: {
+            x: commonScales.x,
+            y: {
+              ticks: { color: "#94a3b8", callback: (v) => `${v}%` },
+              grid: { color: "rgba(148,163,184,0.1)" },
+              title: { display: true, text: "YoY (%)", color: "#94a3b8", font: { size: 10 } },
+            },
+          },
+        },
+        plugins: [makeGuidesPlugin([{ value: 0, color: "rgba(148, 163, 184, 0.6)", label: "0%" }])],
+      });
+    } else {
+      state.chartInstance = new Chart(ctx, {
+        data: {
+          labels: rev.map((r) => r.month),
+          datasets: [
+            {
+              type: "bar",
+              label: "Revenue (億 TWD)",
+              data: rev.map((r) => r.revenueBn),
+              backgroundColor: "rgba(56, 189, 248, 0.55)",
+              yAxisID: "y",
+            },
+            {
+              type: "line",
+              label: "YoY %",
+              data: rev.map((r) => r.yoyPct),
+              borderColor: "#fbbf24",
+              tension: 0.25,
+              yAxisID: "y1",
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: commonPlugins,
+          scales: {
+            x: commonScales.x,
+            y: { ...commonScales.y, position: "left" },
+            y1: {
+              ticks: { color: "#fbbf24", callback: (v) => `${v}%` },
+              grid: { drawOnChartArea: false },
+              position: "right",
+            },
+          },
+        },
+        plugins: [makeGuidesPlugin([{ value: 0, axis: "y1", color: "rgba(251, 191, 36, 0.45)", label: "0%" }])],
+      });
+    }
+  } else if (active === "cashflow") {
+    const series = stock.cashFlowSeries || [];
+    const latest = series[series.length - 1];
+    els.dupontFormula.innerHTML = latest
+      ? `Operating CF <strong>${fmtNum(latest.operatingBn)} 億</strong> · ` +
+        `Investing CF <strong>${fmtNum(latest.investingBn)} 億</strong> · ` +
+        `FCF <strong>${fmtNum(latest.freeCashFlowBn)} 億</strong> · ` +
+        `OpCF − Net Income <strong>${fmtSigned(latest.opMinusNetIncomeBn)} 億</strong> (${latest.date})`
+      : "No Cash Flow data yet — click Sync Live Data.";
+
+    state.chartInstance = new Chart(ctx, {
+      data: {
+        labels: series.map((d) => d.date),
+        datasets: [
+          {
+            type: "bar",
+            label: "Operating CF 營業現金流 (億)",
+            data: series.map((d) => d.operatingBn),
+            backgroundColor: "rgba(56, 189, 248, 0.45)",
+          },
+          {
+            type: "bar",
+            label: "Investing CF 投資現金流 (億)",
+            data: series.map((d) => d.investingBn),
+            backgroundColor: "rgba(248, 113, 113, 0.45)",
+          },
+          {
+            type: "line",
+            label: "Free Cash Flow 自由現金流 (億)",
+            data: series.map((d) => d.freeCashFlowBn),
+            borderColor: "#34d399",
+            backgroundColor: "#34d399",
+            borderWidth: 2.4,
+            tension: 0.2,
+            pointRadius: 3.5,
+          },
+          {
+            type: "line",
+            label: "OpCF − Net Income 盈餘品質 (億)",
+            data: series.map((d) => d.opMinusNetIncomeBn),
+            borderColor: "#fbbf24",
+            backgroundColor: "#fbbf24",
+            borderWidth: 2,
+            borderDash: [5, 3],
+            tension: 0.2,
+            pointRadius: 3.5,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          ...commonPlugins,
+          tooltip: {
+            callbacks: { label: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y)} 億` },
+          },
+        },
+        scales: {
+          x: commonScales.x,
+          y: {
+            ...commonScales.y,
+            title: { display: true, text: "Cash Flow (億 TWD / Quarter)", color: "#94a3b8", font: { size: 10 } },
+          },
+        },
+      },
+      plugins: [makeGuidesPlugin([{ value: 0, color: "rgba(148, 163, 184, 0.6)", label: "0" }])],
+    });
+  } else if (active === "ccc") {
+    const series = stock.cccSeries || [];
+    const latest = series[series.length - 1];
+    els.dupontFormula.innerHTML = latest
+      ? `CCC <strong>${fmtNum(latest.ccc, " d")}</strong> = ` +
+        `DIO 存貨 <strong>${fmtNum(latest.dio, " d")}</strong> + ` +
+        `DSO 應收 <strong>${fmtNum(latest.dso, " d")}</strong> − ` +
+        `DPO 應付 <strong>${fmtNum(latest.dpo, " d")}</strong> (${latest.date})`
+      : "No Cash Conversion Cycle data yet — click Sync Live Data.";
+
+    state.chartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: series.map((d) => d.date),
+        datasets: [
+          {
+            label: "CCC 現金轉換循環 (days)",
+            data: series.map((d) => d.ccc),
+            borderColor: "#38bdf8",
+            backgroundColor: "rgba(56, 189, 248, 0.14)",
+            fill: true,
+            borderWidth: 2.5,
+            tension: 0.2,
+            pointRadius: 4,
+          },
+          {
+            label: "DIO 存貨週轉天數 (days)",
+            data: series.map((d) => d.dio),
+            borderColor: "#fbbf24",
+            tension: 0.2,
+            pointRadius: 3,
+          },
+          {
+            label: "DSO 應收週轉天數 (days)",
+            data: series.map((d) => d.dso),
+            borderColor: "#f472b6",
+            tension: 0.2,
+            pointRadius: 3,
+          },
+          {
+            label: "DPO 應付週轉天數 (days)",
+            data: series.map((d) => d.dpo),
+            borderColor: "#34d399",
+            borderDash: [5, 3],
+            tension: 0.2,
+            pointRadius: 3,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          ...commonPlugins,
+          tooltip: {
+            callbacks: { label: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y, " days")}` },
+          },
+        },
+        scales: {
+          x: commonScales.x,
+          y: {
+            ticks: { color: "#94a3b8", callback: (v) => `${v}d` },
+            grid: { color: "rgba(148,163,184,0.1)" },
+            title: { display: true, text: "Days", color: "#94a3b8", font: { size: 10 } },
+          },
+        },
+      },
+    });
+  } else if (active === "weekly") {
     const series = stock.weeklyPrices || [];
     state.chartInstance = new Chart(ctx, {
       type: "line",
@@ -806,41 +1341,7 @@ function renderChart(stock) {
       },
       options: { responsive: true, maintainAspectRatio: false, scales: commonScales, plugins: commonPlugins },
     });
-  } else if (state.activeChart === "revenue") {
-    const rev = stock.monthlyRevenue || [];
-    state.chartInstance = new Chart(ctx, {
-      data: {
-        labels: rev.map((r) => r.month),
-        datasets: [
-          {
-            type: "bar",
-            label: "Revenue (億 TWD)",
-            data: rev.map((r) => r.revenueBn),
-            backgroundColor: "rgba(56, 189, 248, 0.55)",
-            yAxisID: "y",
-          },
-          {
-            type: "line",
-            label: "YoY %",
-            data: rev.map((r) => r.yoyPct),
-            borderColor: "#fbbf24",
-            tension: 0.25,
-            yAxisID: "y1",
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: commonPlugins,
-        scales: {
-          x: commonScales.x,
-          y: { ...commonScales.y, position: "left" },
-          y1: { ticks: { color: "#fbbf24" }, grid: { drawOnChartArea: false }, position: "right" },
-        },
-      },
-    });
-  } else if (state.activeChart === "margins") {
+  } else if (active === "margins") {
     const q = stock.quarterlyFinancials || [];
     state.chartInstance = new Chart(ctx, {
       type: "line",
@@ -854,7 +1355,7 @@ function renderChart(stock) {
       },
       options: { responsive: true, maintainAspectRatio: false, scales: commonScales, plugins: commonPlugins },
     });
-  } else if (state.activeChart === "dividends") {
+  } else if (active === "dividends") {
     const divs = stock.annualDividends || [];
     state.chartInstance = new Chart(ctx, {
       type: "bar",
@@ -1121,11 +1622,21 @@ document.querySelectorAll(".chart-tabs .tab").forEach((tab) => {
   });
 });
 
-document.querySelectorAll(".dupont-period-toggle .period-btn").forEach((btn) => {
+document.querySelectorAll("#dupontPeriodToggle .period-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
-    document.querySelectorAll(".dupont-period-toggle .period-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll("#dupontPeriodToggle .period-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     state.dupontPeriod = btn.dataset.period;
+    const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
+    if (stock) renderChart(stock);
+  });
+});
+
+document.querySelectorAll("#revenueModeToggle .period-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#revenueModeToggle .period-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.revenueMode = btn.dataset.revMode;
     const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
     if (stock) renderChart(stock);
   });
