@@ -85,10 +85,11 @@ class StockSymbolAssembler():
         assert len(td_texts) == 7
 
         # handle the first cell: '有價證券代號及名稱'
-        # it should be seperated as stock symbol and stock name
+        # it should be seperated as stock symbol and stock name (names may contain spaces, e.g. '00739　元大MSCI A股')
         combined_cell = td_texts[0].strip()
-        seperated_cell_list = combined_cell.split()
+        seperated_cell_list = combined_cell.split(None, 1)
         assert len(seperated_cell_list) == 2
+        seperated_cell_list = [seperated_cell_list[0].strip(), seperated_cell_list[1].strip()]
 
         # convert to datetime.date type
         listing_date = self.string_utils.from_local_string_to_date(td_texts[2])

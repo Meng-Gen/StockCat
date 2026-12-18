@@ -49,3 +49,20 @@ class StockSymbolAssemblerTest(unittest.TestCase):
             self.assertEqual(len(row), 8)
 
         self.assertEqual(dao.get_release_date(), datetime.date(2015, 8, 7))
+
+    def test_assemble_names_with_spaces(self):
+        html = (
+            "<html><body>"
+            "<table><h2>title</h2><h2><strong><center>最近更新日期:2026/12/18</center></strong></h2></table>"
+            "<table class='h4'>"
+            "<tr><td>有價證券代號及名稱</td><td>國際證券辨識號碼(ISIN Code)</td><td>上市日</td><td>市場別</td><td>產業別</td><td>CFICode</td><td>備註</td></tr>"
+            "<tr><td colspan='7'>ETF</td></tr>"
+            "<tr><td>00739\u3000元大MSCI A股</td><td>TW0000073906</td><td>2018/06/14</td><td>上市</td><td></td><td>CEOGEU</td><td></td></tr>"
+            "<tr><td>00890B\u3000凱基ESG BBB 債 15+</td><td>TW00000890B1</td><td>2021/05/12</td><td>上櫃</td><td></td><td>CEOGDU</td><td></td></tr>"
+            "</table></body></html>"
+        ).encode("utf-8")
+        dao = self.assembler.assemble({"content": html})
+        rows = dao.get_row_list()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0][:2], ["00739", "元大MSCI A股"])
+        self.assertEqual(rows[1][:2], ["00890B", "凱基ESG BBB 債 15+"])
