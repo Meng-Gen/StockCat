@@ -73,6 +73,7 @@ const state = {
   activeChart: "dupont",
   dupontPeriod: "quarterly",
   revenueMode: "ma",
+  capitalMode: "pct",
   sidebarExpanded: false,
   sidebarPinned: false,
   watchlistOnly: false,
@@ -152,6 +153,7 @@ const els = {
   dupontFormula: document.getElementById("dupontFormula"),
   dupontPeriodToggle: document.getElementById("dupontPeriodToggle"),
   revenueModeToggle: document.getElementById("revenueModeToggle"),
+  capitalModeToggle: document.getElementById("capitalModeToggle"),
   detailChartCanvas: document.getElementById("detailChart"),
   thesisForm: document.getElementById("thesisForm"),
   thesisTargetPrice: document.getElementById("thesisTargetPrice"),
@@ -690,10 +692,11 @@ function renderChart(stock) {
   }
 
   const active = state.activeChart;
-  const showInfoBar = ["dupont", "structure", "liquidity", "nonop", "revenue", "cashflow", "ccc"].includes(active);
+  const showInfoBar = ["dupont", "structure", "liquidity", "nonop", "revenue", "cashflow", "ccc", "capital"].includes(active);
   els.dupontControls.classList.toggle("hidden", !showInfoBar);
   if (els.dupontPeriodToggle) els.dupontPeriodToggle.classList.toggle("hidden", active !== "dupont");
   if (els.revenueModeToggle) els.revenueModeToggle.classList.toggle("hidden", active !== "revenue");
+  if (els.capitalModeToggle) els.capitalModeToggle.classList.toggle("hidden", active !== "capital");
 
   const ctx = els.detailChartCanvas.getContext("2d");
   const commonScales = {
@@ -1321,6 +1324,78 @@ function renderChart(stock) {
         },
       },
     });
+  } else if (active === "capital") {
+    const series = stock.capitalStructure || [];
+    const latest = series[series.length - 1];
+    const totalBn = latest ? Number((latest.spoBn + latest.earningsBn + latest.reserveBn).toFixed(2)) : null;
+    els.dupontFormula.innerHTML = latest
+      ? `SPO <strong>${fmtNum(latest.spoPct, "%")}</strong> · ` +
+        `Cap. Earnings <strong>${fmtNum(latest.earningsPct, "%")}</strong> · ` +
+        `Cap. Reserve &amp; Others <strong>${fmtNum(latest.reservePct, "%")}</strong> · ` +
+        `Total <strong>${fmtNum(totalBn)}</strong> (100M TWD · ${latest.year})`
+      : "No Capital Structure data yet — click Sync Live Data.";
+
+    const isPct = state.capitalMode !== "amount";
+    state.chartInstance = new Chart(ctx, {
+      type: "bar",
+      data: {
+        labels: series.map((d) => String(d.year)),
+        datasets: [
+          {
+            label: isPct ? "SPO (%)" : "SPO (100M TWD)",
+            data: series.map((d) => (isPct ? d.spoPct : d.spoBn)),
+            backgroundColor: "rgba(248, 113, 113, 0.78)",
+          },
+          {
+            label: isPct ? "Cap. Earnings (%)" : "Cap. Earnings (100M TWD)",
+            data: series.map((d) => (isPct ? d.earningsPct : d.earningsBn)),
+            backgroundColor: "rgba(52, 211, 153, 0.78)",
+          },
+          {
+            label: isPct ? "Cap. Reserve & Others (%)" : "Cap. Reserve & Others (100M TWD)",
+            data: series.map((d) => (isPct ? d.reservePct : d.reserveBn)),
+            backgroundColor: "rgba(56, 189, 248, 0.78)",
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          ...commonPlugins,
+          tooltip: {
+            callbacks: {
+              label: (item) =>
+                `${item.dataset.label}: ${fmtNum(item.parsed.y, isPct ? "%" : "")}`,
+            },
+          },
+        },
+        scales: {
+          x: {
+            ...commonScales.x,
+            stacked: true,
+            ticks: { color: "#94a3b8", maxTicksLimit: 14 },
+          },
+          y: {
+            stacked: true,
+            min: 0,
+            ...(isPct ? { max: 100 } : {}),
+            ticks: {
+              color: "#94a3b8",
+              callback: (v) => (isPct ? `${v}%` : `${v}`),
+            },
+            grid: { color: "rgba(148,163,184,0.1)" },
+            title: {
+              display: true,
+              text: isPct ? "Capital Share (%)" : "Paid-in Capital (100M TWD)",
+              color: "#94a3b8",
+              font: { size: 10 },
+            },
+          },
+        },
+      },
+    });
   } else if (active === "weekly") {
     const series = stock.weeklyPrices || [];
     state.chartInstance = new Chart(ctx, {
@@ -1637,6 +1712,16 @@ document.querySelectorAll("#revenueModeToggle .period-btn").forEach((btn) => {
     document.querySelectorAll("#revenueModeToggle .period-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     state.revenueMode = btn.dataset.revMode;
+    const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
+    if (stock) renderChart(stock);
+  });
+});
+
+document.querySelectorAll("#capitalModeToggle .period-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#capitalModeToggle .period-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.capitalMode = btn.dataset.capMode;
     const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
     if (stock) renderChart(stock);
   });

@@ -243,7 +243,31 @@ export function buildExtendedAnalyticsFromMetrics(stock) {
     return { date, dio, dso, dpo, ccc };
   });
 
-  return { financialStructure, liquidityRatios, nonOpAndLtInv, cashFlowSeries, cccSeries };
+  const capYears = [2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026];
+  const capitalStructure = capYears.map((year, idx) => {
+    const spoPct = Number(Math.max(5, 32 - idx * 1.4).toFixed(2));
+    const reservePct = Number(Math.max(4, (isFinancial ? 38 : 14) + idx * 0.2).toFixed(2));
+    const earningsPct = Number(Math.max(0, 100 - spoPct - reservePct).toFixed(2));
+    const totalBn = Number((45 + idx * 3.5).toFixed(2));
+    return {
+      year,
+      spoBn: Number(((totalBn * spoPct) / 100).toFixed(2)),
+      spoPct,
+      earningsBn: Number(((totalBn * earningsPct) / 100).toFixed(2)),
+      earningsPct,
+      reserveBn: Number(((totalBn * reservePct) / 100).toFixed(2)),
+      reservePct,
+    };
+  });
+
+  return {
+    financialStructure,
+    liquidityRatios,
+    nonOpAndLtInv,
+    cashFlowSeries,
+    cccSeries,
+    capitalStructure,
+  };
 }
 
 const RAW_SEED = [

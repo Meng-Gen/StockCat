@@ -120,6 +120,52 @@ async function fetchFinMindDataset(dataset, symbol, startDate) {
   return json.data;
 }
 
+async function fetchCapitalStructure(symbol) {
+  const clean = String(symbol || "").trim().toUpperCase();
+  const urls = [
+    `https://www.moneydj.com/z/zc/zcb/zcb_${clean}.djhtm`,
+    `https://djinfo.cathaysec.com.tw/z/zc/zcb/zcb_${clean}.djhtm`,
+  ];
+  for (const url of urls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; StockCat/1.0)" },
+      });
+      if (!resp.ok) continue;
+      const html = new TextDecoder("big5").decode(await resp.arrayBuffer());
+      const rows = [];
+      for (const tr of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+        const cells = [...tr[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((m) =>
+          m[1].replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").trim(),
+        );
+        if (cells.length === 7 && /^\d{2,4}$/.test(cells[0])) {
+          const rawYr = Number(cells[0]);
+          const year = rawYr < 1900 ? rawYr + 1911 : rawYr;
+          const spoBn = Math.max(0, Number((parseNum(cells[1]) ?? 0).toFixed(2)));
+          const spoPct = Math.max(0, Number((parseNum(cells[2].replace("%", "")) ?? 0).toFixed(2)));
+          const earningsBn = Math.max(0, Number((parseNum(cells[3]) ?? 0).toFixed(2)));
+          const earningsPct = Math.max(0, Number((parseNum(cells[4].replace("%", "")) ?? 0).toFixed(2)));
+          const reserveBn = Math.max(0, Number((parseNum(cells[5]) ?? 0).toFixed(2)));
+          const reservePct = Math.max(0, Number((parseNum(cells[6].replace("%", "")) ?? 0).toFixed(2)));
+          rows.push({ year, spoBn, spoPct, earningsBn, earningsPct, reserveBn, reservePct });
+        }
+      }
+      if (rows.length) {
+        rows.sort((a, b) => a.year - b.year);
+        return rows.slice(-35);
+      }
+    } catch (_err) {
+      // Fall back to secondary mirror
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return [];
+}
+
 async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
   const cleanSymbol = String(symbol || "").trim().toUpperCase();
   if (!/^[A-Za-z0-9]{4,10}$/.test(cleanSymbol)) {
@@ -131,7 +177,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
   const startRevDate = new Date(now.getTime() - 1150 * 86400000).toISOString().slice(0, 10);
   const startFundDate = `${now.getUTCFullYear() - 5}-01-01`;
 
-  const [priceRes, perRes, revRes, incRes, bsRes, cfRes, divRes, infoRes] = await Promise.allSettled([
+  const [priceRes, perRes, revRes, incRes, bsRes, cfRes, divRes, infoRes, capRes] = await Promise.allSettled([
     fetchFinMindDataset("TaiwanStockPrice", cleanSymbol, startPriceDate),
     fetchFinMindDataset("TaiwanStockPER", cleanSymbol, startPriceDate),
     fetchFinMindDataset("TaiwanStockMonthRevenue", cleanSymbol, startRevDate),
@@ -140,6 +186,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     fetchFinMindDataset("TaiwanStockCashFlowsStatement", cleanSymbol, startFundDate),
     fetchFinMindDataset("TaiwanStockDividend", cleanSymbol, startFundDate),
     fetchFinMindDataset("TaiwanStockInfo", cleanSymbol, "2020-01-01"),
+    fetchCapitalStructure(cleanSymbol),
   ]);
 
   const rawPrices = priceRes.status === "fulfilled" ? priceRes.value : [];
@@ -150,6 +197,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
   const rawCf = cfRes.status === "fulfilled" ? cfRes.value : [];
   const rawDiv = divRes.status === "fulfilled" ? divRes.value : [];
   const rawInfo = infoRes.status === "fulfilled" ? infoRes.value : [];
+  const liveCapitalStructure = capRes.status === "fulfilled" ? capRes.value : [];
 
   if (!rawPrices.length && !rawPer.length && !rawRev.length) {
     throw new Error(`No live market data found for symbol ${cleanSymbol}.`);
@@ -604,6 +652,9 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     cccSeries: cccSeries.length
       ? cccSeries.slice(-12)
       : (existingDoc?.cccSeries?.length ? existingDoc.cccSeries : fallbackExtended.cccSeries),
+    capitalStructure: liveCapitalStructure.length
+      ? liveCapitalStructure
+      : (existingDoc?.capitalStructure?.length ? existingDoc.capitalStructure : fallbackExtended.capitalStructure),
     annualDividends: annualDividends.length ? annualDividends : (existingDoc?.annualDividends || []),
     source: "live",
     updatedAt: new Date().toISOString(),
@@ -763,6 +814,18 @@ async function ensureStocksSeeded() {
       const snap = await db.collection("stocks").get();
       if (!snap.empty) {
         const seedBySym = new Map(getSeedStocks().map((s) => [s.symbol, s]));
+        const missingCapDocs = snap.docs.filter((d) => !d.data().capitalStructure?.length);
+        const liveCapBySym = new Map();
+        if (missingCapDocs.length) {
+          await Promise.allSettled(
+            missingCapDocs.map(async (d) => {
+              const sym = d.data().symbol || d.id;
+              const rows = await fetchCapitalStructure(sym);
+              if (rows.length) liveCapBySym.set(sym, rows);
+            }),
+          );
+        }
+
         const toBackfill = [];
         for (const docSnap of snap.docs) {
           const data = docSnap.data();
@@ -775,7 +838,8 @@ async function ensureStocksSeeded() {
             !data.liquidityRatios?.length ||
             !data.nonOpAndLtInv?.length ||
             !data.cashFlowSeries?.length ||
-            !data.cccSeries?.length;
+            !data.cccSeries?.length ||
+            !data.capitalStructure?.length;
           if (needsExtended) {
             const ext = buildExtendedAnalyticsFromMetrics(data);
             if (!data.financialStructure?.length) patch.financialStructure = ext.financialStructure;
@@ -783,6 +847,9 @@ async function ensureStocksSeeded() {
             if (!data.nonOpAndLtInv?.length) patch.nonOpAndLtInv = ext.nonOpAndLtInv;
             if (!data.cashFlowSeries?.length) patch.cashFlowSeries = ext.cashFlowSeries;
             if (!data.cccSeries?.length) patch.cccSeries = ext.cccSeries;
+            if (!data.capitalStructure?.length) {
+              patch.capitalStructure = liveCapBySym.get(data.symbol) || ext.capitalStructure;
+            }
           }
           const rev = Array.isArray(data.monthlyRevenue) ? data.monthlyRevenue : [];
           const hasMaAndAcc = rev.length >= 12 && rev.some((r) => r.ma12Bn !== null && r.ma12Bn !== undefined) && rev.some((r) => r.accYoyPct !== null && r.accYoyPct !== undefined);

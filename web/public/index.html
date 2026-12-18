@@ -3,14 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1120" />
   <title>StockCat — Taiwan Stock Screener &amp; Fundamentals</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body class="palette-tw">
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">SC</span>
+        <img src="/icon-192.png" alt="StockCat" class="brand-mark" width="40" height="40" />
         <div>
           <h1>StockCat</h1>
           <p class="brand-sub">TWSE &amp; TPEx Screener &amp; Weekly Valuation</p>
@@ -244,6 +249,7 @@
                   <button type="button" class="tab" data-chart="revenue">Revenue</button>
                   <button type="button" class="tab" data-chart="cashflow">Cash Flow</button>
                   <button type="button" class="tab" data-chart="ccc">CCC</button>
+                  <button type="button" class="tab" data-chart="capital">Capital Structure</button>
                   <button type="button" class="tab" data-chart="margins">Margins</button>
                   <button type="button" class="tab" data-chart="dividends">Dividends</button>
                   <button type="button" class="tab" data-chart="weekly">Weekly Price</button>
@@ -258,6 +264,10 @@
                     <button type="button" class="period-btn active" data-rev-mode="ma">MA3 / MA12</button>
                     <button type="button" class="period-btn" data-rev-mode="yoy">YoY</button>
                     <button type="button" class="period-btn" data-rev-mode="acc">Acc. YoY</button>
+                  </div>
+                  <div id="capitalModeToggle" class="dupont-period-toggle hidden" role="group" aria-label="Capital structure unit">
+                    <button type="button" class="period-btn active" data-cap-mode="pct">Ratio %</button>
+                    <button type="button" class="period-btn" data-cap-mode="amount">Amount (100M TWD)</button>
                   </div>
                 </div>
                 <div class="chart-canvas-wrap">
