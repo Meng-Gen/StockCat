@@ -70,8 +70,10 @@ const state = {
   stocks: [],
   filtered: [],
   selectedSymbol: null,
-  activeChart: "weekly",
+  activeChart: "dupont",
   dupontPeriod: "quarterly",
+  sidebarExpanded: false,
+  sidebarPinned: false,
   watchlistOnly: false,
   user: null,
   watchlists: new Map(), // symbol -> { id, ...data }
@@ -86,6 +88,16 @@ let unsubPresets = null;
 // ── DOM References ───────────────────────────────────────────────────────────
 const els = {
   banner: document.getElementById("bannerContainer"),
+  resultsSidebar: document.getElementById("resultsSidebar"),
+  resultsToggleBtn: document.getElementById("resultsToggleBtn"),
+  resultsHeaderToggle: document.getElementById("resultsHeaderToggle"),
+  resultsCollapseBtn: document.getElementById("resultsCollapseBtn"),
+  sidebarEdgeCollapse: document.getElementById("sidebarEdgeCollapse"),
+  sidebarMobileCloseBtn: document.getElementById("sidebarMobileCloseBtn"),
+  pinSidebarBtn: document.getElementById("pinSidebarBtn"),
+  compactStockList: document.getElementById("compactStockList"),
+  sidebarBackdrop: document.getElementById("sidebarBackdrop"),
+  sidebarCountBadge: document.getElementById("sidebarCountBadge"),
   searchInput: document.getElementById("searchInput"),
   syncForm: document.getElementById("syncForm"),
   syncSymbolInput: document.getElementById("syncSymbolInput"),
@@ -94,9 +106,6 @@ const els = {
   colorToggleBtn: document.getElementById("colorToggleBtn"),
   authArea: document.getElementById("authArea"),
   kpiCount: document.getElementById("kpiCount"),
-  kpiPe: document.getElementById("kpiPe"),
-  kpiYield: document.getElementById("kpiYield"),
-  kpiRoe: document.getElementById("kpiRoe"),
   kpiWatchlist: document.getElementById("kpiWatchlist"),
   watchlistOnlyBtn: document.getElementById("watchlistOnlyBtn"),
   resetFiltersBtn: document.getElementById("resetFiltersBtn"),
@@ -443,11 +452,6 @@ function applyFiltersAndRender() {
 
 function renderKpis() {
   els.kpiCount.textContent = String(state.stocks.length);
-  els.kpiPe.textContent = fmtNum(median(state.stocks.map((s) => s.peRatio)));
-  els.kpiYield.textContent = fmtNum(median(state.stocks.map((s) => s.dividendYieldPct)), "%");
-  const roes = state.stocks.map((s) => s.roePct).filter((v) => v !== null && v !== undefined);
-  const avgRoe = roes.length ? roes.reduce((a, b) => a + b, 0) / roes.length : null;
-  els.kpiRoe.textContent = fmtNum(avgRoe, "%");
   els.kpiWatchlist.textContent = String(state.watchlists.size);
 
   const latestUpdate = state.stocks
@@ -458,8 +462,55 @@ function renderKpis() {
   els.lastUpdatedLabel.textContent = latestUpdate ? `Latest data: ${latestUpdate}` : "";
 }
 
+function renderCompactList() {
+  if (!els.compactStockList) return;
+  els.compactStockList.innerHTML = "";
+  if (!state.filtered.length) {
+    const li = document.createElement("li");
+    li.className = "muted-text";
+    li.style.padding = "8px";
+    li.style.textAlign = "center";
+    li.textContent = "No match";
+    els.compactStockList.appendChild(li);
+    return;
+  }
+
+  for (const s of state.filtered) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const isSelected = s.symbol === state.selectedSymbol;
+    btn.className = `compact-stock-btn${isSelected ? " selected" : ""}`;
+    btn.title = `${s.symbol} ${s.name || ""}`.trim();
+    btn.setAttribute("aria-current", isSelected ? "true" : "false");
+
+    const symSpan = document.createElement("span");
+    symSpan.textContent = s.symbol;
+    btn.appendChild(symSpan);
+
+    if (state.watchlists.has(s.symbol)) {
+      const star = document.createElement("span");
+      star.className = "compact-star";
+      star.textContent = "★";
+      star.setAttribute("aria-hidden", "true");
+      btn.appendChild(star);
+    }
+
+    btn.addEventListener("click", () => {
+      state.selectedSymbol = s.symbol;
+      renderTable();
+      renderDetail();
+    });
+    li.appendChild(btn);
+    els.compactStockList.appendChild(li);
+  }
+}
+
 function renderTable() {
-  els.resultCountBadge.textContent = String(state.filtered.length);
+  const countText = String(state.filtered.length);
+  els.resultCountBadge.textContent = countText;
+  if (els.sidebarCountBadge) els.sidebarCountBadge.textContent = countText;
+  renderCompactList();
   els.stocksTableBody.innerHTML = "";
 
   if (!state.filtered.length) {
@@ -530,7 +581,9 @@ function renderTable() {
       state.selectedSymbol = s.symbol;
       renderTable();
       renderDetail();
-      document.getElementById("detailPanel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (!state.sidebarPinned && state.sidebarExpanded) {
+        setSidebarExpanded(false);
+      }
     });
     els.stocksTableBody.appendChild(tr);
   }
@@ -1078,6 +1131,112 @@ document.querySelectorAll(".dupont-period-toggle .period-btn").forEach((btn) => 
   });
 });
 
+// ── Collapsible Left Results Sidebar ─────────────────────────────────────────
+function setSidebarExpanded(expanded) {
+  state.sidebarExpanded = Boolean(expanded);
+  els.resultsSidebar.classList.toggle("expanded", state.sidebarExpanded);
+  els.resultsSidebar.classList.toggle("collapsed", !state.sidebarExpanded);
+  els.resultsToggleBtn.setAttribute("aria-expanded", String(state.sidebarExpanded));
+  els.sidebarBackdrop.classList.toggle("hidden", !state.sidebarExpanded);
+}
+
+els.resultsToggleBtn.addEventListener("click", () => setSidebarExpanded(true));
+els.resultsHeaderToggle.addEventListener("click", () => setSidebarExpanded(false));
+els.resultsHeaderToggle.addEventListener("keydown", (e) => {
+  if (e.target !== els.resultsHeaderToggle) return;
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    setSidebarExpanded(false);
+  }
+});
+els.resultsCollapseBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setSidebarExpanded(false);
+});
+if (els.sidebarEdgeCollapse) {
+  els.sidebarEdgeCollapse.addEventListener("click", () => setSidebarExpanded(false));
+}
+if (els.sidebarMobileCloseBtn) {
+  els.sidebarMobileCloseBtn.addEventListener("click", () => setSidebarExpanded(false));
+}
+if (els.pinSidebarBtn) {
+  els.pinSidebarBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    state.sidebarPinned = !state.sidebarPinned;
+    els.pinSidebarBtn.classList.toggle("active", state.sidebarPinned);
+    els.pinSidebarBtn.setAttribute("aria-pressed", String(state.sidebarPinned));
+  });
+}
+els.sidebarBackdrop.addEventListener("click", () => setSidebarExpanded(false));
+
+function isEditableTarget(el) {
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+}
+
+function selectRelativeStock(delta) {
+  if (!state.filtered.length) return;
+  const idx = state.filtered.findIndex((s) => s.symbol === state.selectedSymbol);
+  const nextIdx =
+    idx < 0 ? 0 : (idx + delta + state.filtered.length) % state.filtered.length;
+  state.selectedSymbol = state.filtered[nextIdx].symbol;
+  renderTable();
+  renderDetail();
+  const activeBtn = els.compactStockList?.querySelector(".compact-stock-btn.selected");
+  if (activeBtn) activeBtn.scrollIntoView({ block: "nearest" });
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
+
+  // Cmd+\ (macOS) or Ctrl+\ (Win/Linux): toggle left sidebar from anywhere
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === "\\") {
+    e.preventDefault();
+    setSidebarExpanded(!state.sidebarExpanded);
+    return;
+  }
+
+  // Option+Down / Option+Up: step through stocks in the left sidebar from anywhere
+  if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault();
+    selectRelativeStock(e.key === "ArrowDown" ? 1 : -1);
+    return;
+  }
+
+  if (e.key === "Escape") {
+    if (state.sidebarExpanded) {
+      setSidebarExpanded(false);
+    } else if (isEditableTarget(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    return;
+  }
+
+  // Single-key shortcuts (inactive while typing in inputs/forms)
+  if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
+
+  if (e.key === "[") {
+    e.preventDefault();
+    setSidebarExpanded(!state.sidebarExpanded);
+  } else if (e.key === "j") {
+    e.preventDefault();
+    selectRelativeStock(1);
+  } else if (e.key === "k") {
+    e.preventDefault();
+    selectRelativeStock(-1);
+  } else if (e.key === "/") {
+    e.preventDefault();
+    els.searchInput.focus();
+    els.searchInput.select();
+  }
+});
+els.searchInput.addEventListener("input", () => {
+  if (els.searchInput.value.trim() && !state.sidebarExpanded) {
+    setSidebarExpanded(true);
+  }
+});
+
 els.colorToggleBtn.addEventListener("click", () => {
   state.twColors = !state.twColors;
   document.body.classList.toggle("palette-tw", state.twColors);
@@ -1086,5 +1245,6 @@ els.colorToggleBtn.addEventListener("click", () => {
 });
 
 // Boot
+setSidebarExpanded(false);
 renderAuthArea();
 loadStocks();

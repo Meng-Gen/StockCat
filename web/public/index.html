@@ -44,110 +44,176 @@
 
   <div id="bannerContainer" class="banner-container" role="status" aria-live="polite"></div>
 
-  <main class="container">
-    <!-- KPI Strip -->
-    <section class="kpi-grid" aria-label="Market overview">
-      <div class="kpi-card">
-        <span class="kpi-label">Tracked Stocks</span>
-        <strong id="kpiCount" class="kpi-value">—</strong>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Median P/E</span>
-        <strong id="kpiPe" class="kpi-value">—</strong>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Median Div Yield</span>
-        <strong id="kpiYield" class="kpi-value">—</strong>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Average ROE</span>
-        <strong id="kpiRoe" class="kpi-value">—</strong>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">My Watchlist</span>
-        <strong id="kpiWatchlist" class="kpi-value">0</strong>
-      </div>
-    </section>
+  <!-- Backdrop shown when Results left sidebar is expanded -->
+  <div id="sidebarBackdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
 
-    <!-- Screener Filters & Saved Presets -->
-    <section class="panel filters-panel" aria-label="Stock screener filters">
-      <div class="panel-header">
-        <h2>Fundamental &amp; Valuation Screener</h2>
-        <div class="panel-actions">
-          <button id="watchlistOnlyBtn" type="button" class="chip">★ Watchlist Only</button>
-          <button id="resetFiltersBtn" type="button" class="btn btn-ghost btn-sm">Reset</button>
+  <main class="app-shell">
+    <!-- Two-Mode Left Sidebar: Compact stock_id List (default) <-> Expanded Screener & Results -->
+    <aside id="resultsSidebar" class="results-sidebar collapsed" aria-label="Stock list and screener sidebar">
+      <!-- Compact mode: only stock_id list + expand button -->
+      <div id="sidebarCompact" class="sidebar-compact">
+        <div class="compact-header">
+          <button id="resultsToggleBtn" type="button" class="compact-expand-btn" aria-expanded="false" aria-controls="resultsSidebarDrawer" title="Expand Screener &amp; Results (Shortcut: [ or ⌘\)">
+            <span>Filter</span>
+            <span id="sidebarCountBadge" class="count-badge">0</span>
+            <span class="compact-chevron" aria-hidden="true">›</span>
+          </button>
+        </div>
+        <ul id="compactStockList" class="compact-stock-list" aria-label="Stock tickers"></ul>
+        <div class="compact-kbd-footer" title="Keyboard shortcuts: [ or ⌘\ toggle sidebar, j/k switch stock, / search">
+          <span><kbd class="kbd-hint">[</kbd> / <kbd class="kbd-hint">⌘\</kbd></span>
+          <span><kbd class="kbd-hint">j</kbd><kbd class="kbd-hint">k</kbd></span>
         </div>
       </div>
 
-      <div class="filters-grid">
-        <label class="field">
-          <span>Market</span>
-          <select id="filterMarket">
-            <option value="all">All (TWSE + TPEx)</option>
-            <option value="上市">TWSE (上市)</option>
-            <option value="上櫃">TPEx (上櫃)</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Max P/E</span>
-          <input id="filterMaxPe" type="number" step="0.5" min="0" placeholder="e.g. 20" />
-        </label>
-        <label class="field">
-          <span>Max P/B</span>
-          <input id="filterMaxPb" type="number" step="0.1" min="0" placeholder="e.g. 3.0" />
-        </label>
-        <label class="field">
-          <span>Min Yield %</span>
-          <input id="filterMinYield" type="number" step="0.5" min="0" placeholder="e.g. 3.5" />
-        </label>
-        <label class="field">
-          <span>Min ROE %</span>
-          <input id="filterMinRoe" type="number" step="1" placeholder="e.g. 15" />
-        </label>
-        <label class="field">
-          <span>Min Rev YoY %</span>
-          <input id="filterMinRevYoy" type="number" step="1" placeholder="e.g. 10" />
-        </label>
-        <label class="field">
-          <span>Max Debt %</span>
-          <input id="filterMaxDebt" type="number" step="5" min="0" max="100" placeholder="e.g. 60" />
-        </label>
-        <label class="field">
-          <span>Sort By</span>
-          <select id="sortBySelect">
-            <option value="dividendYieldPct:desc">Div Yield % (High → Low)</option>
-            <option value="peRatio:asc">P/E Ratio (Low → High)</option>
-            <option value="pbRatio:asc">P/B Ratio (Low → High)</option>
-            <option value="roePct:desc">ROE % (High → Low)</option>
-            <option value="revenueYoyPct:desc">Rev YoY % (High → Low)</option>
-            <option value="grossMarginPct:desc">Gross Margin % (High → Low)</option>
-            <option value="closePrice:desc">Close Price (High → Low)</option>
-            <option value="symbol:asc">Symbol (A → Z)</option>
-          </select>
-        </label>
-      </div>
+      <!-- Expanded mode: Screener Filters, Presets & Full 12-column Results -->
+      <div id="resultsSidebarDrawer" class="sidebar-drawer">
+        <div class="sidebar-drawer-main">
+          <div class="sidebar-header" id="resultsHeaderToggle" role="button" tabindex="0" title="Click to collapse back to ticker list (Shortcut: [, ⌘\, or Esc)">
+            <div class="sidebar-header-left">
+              <h2>Results <span id="resultCountBadge" class="count-badge">0</span></h2>
+              <span id="lastUpdatedLabel" class="muted-text"></span>
+            </div>
+            <div class="sidebar-header-actions">
+              <button id="pinSidebarBtn" type="button" class="chip" aria-pressed="false" title="Keep sidebar open after selecting a stock">
+                Pin
+              </button>
+              <button id="resultsCollapseBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Collapse Results sidebar" title="Collapse sidebar (Shortcut: [, ⌘\, or Esc)">
+                ‹ Collapse <kbd class="kbd-hint">[</kbd>
+              </button>
+            </div>
+          </div>
 
-      <div class="presets-bar">
-        <span class="presets-label">Presets:</span>
-        <div class="presets-list" id="builtInPresets">
-          <button type="button" class="chip" data-preset="value">Value &amp; High Yield (P/E ≤ 16, Yield ≥ 3.5%)</button>
-          <button type="button" class="chip" data-preset="quality">Quality Compounders (ROE ≥ 18%, Debt ≤ 60%)</button>
-          <button type="button" class="chip" data-preset="growth">Revenue Momentum (YoY ≥ 20%)</button>
+          <div class="sidebar-scroll">
+            <!-- Screener Filters & Saved Presets -->
+            <details class="sidebar-filters" open>
+              <summary class="sidebar-filters-summary">
+                <span>Screener Filters &amp; Presets</span>
+                <div class="panel-actions" onclick="event.stopPropagation()">
+                  <button id="watchlistOnlyBtn" type="button" class="chip">★ Watchlist Only</button>
+                  <button id="resetFiltersBtn" type="button" class="btn btn-ghost btn-sm">Reset</button>
+                </div>
+              </summary>
+
+              <div class="filters-grid">
+                <label class="field">
+                  <span>Market</span>
+                  <select id="filterMarket">
+                    <option value="all">All (TWSE + TPEx)</option>
+                    <option value="上市">TWSE (上市)</option>
+                    <option value="上櫃">TPEx (上櫃)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Max P/E</span>
+                  <input id="filterMaxPe" type="number" step="0.5" min="0" placeholder="e.g. 20" />
+                </label>
+                <label class="field">
+                  <span>Max P/B</span>
+                  <input id="filterMaxPb" type="number" step="0.1" min="0" placeholder="e.g. 3.0" />
+                </label>
+                <label class="field">
+                  <span>Min Yield %</span>
+                  <input id="filterMinYield" type="number" step="0.5" min="0" placeholder="e.g. 3.5" />
+                </label>
+                <label class="field">
+                  <span>Min ROE %</span>
+                  <input id="filterMinRoe" type="number" step="1" placeholder="e.g. 15" />
+                </label>
+                <label class="field">
+                  <span>Min Rev YoY %</span>
+                  <input id="filterMinRevYoy" type="number" step="1" placeholder="e.g. 10" />
+                </label>
+                <label class="field">
+                  <span>Max Debt %</span>
+                  <input id="filterMaxDebt" type="number" step="5" min="0" max="100" placeholder="e.g. 60" />
+                </label>
+                <label class="field">
+                  <span>Sort By</span>
+                  <select id="sortBySelect">
+                    <option value="dividendYieldPct:desc">Div Yield % (High → Low)</option>
+                    <option value="peRatio:asc">P/E Ratio (Low → High)</option>
+                    <option value="pbRatio:asc">P/B Ratio (Low → High)</option>
+                    <option value="roePct:desc">ROE % (High → Low)</option>
+                    <option value="revenueYoyPct:desc">Rev YoY % (High → Low)</option>
+                    <option value="grossMarginPct:desc">Gross Margin % (High → Low)</option>
+                    <option value="closePrice:desc">Close Price (High → Low)</option>
+                    <option value="symbol:asc">Symbol (A → Z)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="presets-bar">
+                <span class="presets-label">Presets:</span>
+                <div class="presets-list" id="builtInPresets">
+                  <button type="button" class="chip" data-preset="value">Value &amp; High Yield</button>
+                  <button type="button" class="chip" data-preset="quality">Quality Compounders</button>
+                  <button type="button" class="chip" data-preset="growth">Revenue Momentum</button>
+                </div>
+                <div class="presets-list" id="userPresetsList"></div>
+                <form id="savePresetForm" class="save-preset-form">
+                  <input id="presetNameInput" type="text" maxlength="60" placeholder="Save current filter as..." aria-label="Preset name" />
+                  <button type="submit" class="btn btn-secondary btn-sm">Save Preset</button>
+                </form>
+              </div>
+            </details>
+
+            <!-- Results Table -->
+            <div class="table-scroll">
+              <table class="stock-table">
+                <thead>
+                  <tr>
+                    <th class="col-star" aria-label="Watchlist">★</th>
+                    <th>Symbol</th>
+                    <th>Name</th>
+                    <th class="num">Close</th>
+                    <th class="num">P/E</th>
+                    <th class="num">P/B</th>
+                    <th class="num">Yield%</th>
+                    <th class="num">Rev YoY%</th>
+                    <th class="num">GM%</th>
+                    <th class="num">ROE%</th>
+                    <th class="num">Debt%</th>
+                    <th class="num">Cash Div</th>
+                  </tr>
+                </thead>
+                <tbody id="stocksTableBody">
+                  <tr><td colspan="12" class="empty-cell">Loading Taiwan stock data...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="sidebar-mobile-footer">
+            <button id="sidebarMobileCloseBtn" type="button" class="btn btn-secondary" style="width:100%">‹ Collapse Results</button>
+          </div>
         </div>
-        <div class="presets-list" id="userPresetsList"></div>
-        <form id="savePresetForm" class="save-preset-form">
-          <input id="presetNameInput" type="text" maxlength="60" placeholder="Save current filter as..." aria-label="Preset name" />
-          <button type="submit" class="btn btn-secondary btn-sm">Save Preset</button>
-        </form>
-      </div>
-    </section>
 
-    <!-- Main Stacked Workspace: Full-Width Stock Detail on Top, Full-Width Results Below -->
-    <section class="workspace-stack">
-      <!-- Stock Detail & Interactive Charts (Full Width) -->
+        <!-- Full-height clickable collapse edge handle (no need to scroll to top) -->
+        <button id="sidebarEdgeCollapse" type="button" class="sidebar-edge-handle" aria-label="Collapse Results sidebar" title="Click anywhere along this edge to collapse">
+          <span>‹</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Primary Focus Area: Single Stock Details -->
+    <div class="main-focus">
+      <!-- Compact KPI Strip -->
+      <section class="kpi-grid" aria-label="Market overview">
+        <div class="kpi-card">
+          <span class="kpi-label">Tracked Stocks</span>
+          <strong id="kpiCount" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">My Watchlist</span>
+          <strong id="kpiWatchlist" class="kpi-value">0</strong>
+        </div>
+      </section>
+
+      <!-- Hero Single Stock Details & Wide Interactive Charts -->
       <article id="detailPanel" class="panel detail-panel" aria-label="Stock details">
         <div id="detailEmpty" class="detail-empty">
-          <p>Select any stock from the screener table below to inspect its weekly price chart, DuPont analysis, valuation multiples, monthly revenue, quarterly margins, dividends, and personal thesis.</p>
+          <p>Select a stock ticker in the left sidebar or click <strong>Filter</strong> to screen TWSE/TPEx stocks.</p>
         </div>
 
         <div id="detailContent" class="detail-content hidden">
@@ -171,8 +237,8 @@
             <div class="detail-chart-col">
               <div class="chart-section">
                 <div class="chart-tabs" role="tablist">
-                  <button type="button" class="tab active" data-chart="weekly">Weekly Price</button>
-                  <button type="button" class="tab" data-chart="dupont">DuPont Analysis</button>
+                  <button type="button" class="tab active" data-chart="dupont">DuPont Analysis</button>
+                  <button type="button" class="tab" data-chart="weekly">Weekly Price</button>
                   <button type="button" class="tab" data-chart="revenue">Monthly Revenue</button>
                   <button type="button" class="tab" data-chart="margins">Quarterly Margins</button>
                   <button type="button" class="tab" data-chart="dividends">Dividends</button>
@@ -243,39 +309,7 @@
           </div>
         </div>
       </article>
-
-      <!-- Full-Width Screener Results Table -->
-      <div class="panel table-panel">
-        <div class="panel-header">
-          <h2>Results <span id="resultCountBadge" class="count-badge">0</span></h2>
-          <span id="lastUpdatedLabel" class="muted-text"></span>
-        </div>
-
-        <div class="table-scroll">
-          <table class="stock-table">
-            <thead>
-              <tr>
-                <th class="col-star" aria-label="Watchlist">★</th>
-                <th>Symbol</th>
-                <th>Name</th>
-                <th class="num">Close</th>
-                <th class="num">P/E</th>
-                <th class="num">P/B</th>
-                <th class="num">Yield%</th>
-                <th class="num">Rev YoY%</th>
-                <th class="num">GM%</th>
-                <th class="num">ROE%</th>
-                <th class="num">Debt%</th>
-                <th class="num">Cash Div</th>
-              </tr>
-            </thead>
-            <tbody id="stocksTableBody">
-              <tr><td colspan="12" class="empty-cell">Loading Taiwan stock data...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
+    </div>
   </main>
 
   <script type="module" src="/app.bundle.js"></script>
