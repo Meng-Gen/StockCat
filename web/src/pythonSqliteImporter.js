@@ -461,6 +461,34 @@ function computeQuarterlyAnalytics(isMap, bsMap, cfMap, dailyBars) {
   };
 }
 
+function mergeDailyPrices(existingDoc, pyBars, hasDailyPriceRows) {
+  const existingBars = Array.isArray(existingDoc?.dailyPrices) ? existingDoc.dailyPrices : [];
+  const existingIsReal = Boolean(existingDoc?.dailyPricesLive || existingBars.length >= 200);
+
+  if (!pyBars.length) {
+    return { dailyPrices: existingBars, dailyPricesLive: existingIsReal };
+  }
+
+  if (existingIsReal) {
+    const byDate = new Map();
+    for (const bar of existingBars) {
+      if (bar?.tradeDate && bar.close > 0) byDate.set(bar.tradeDate, bar);
+    }
+    for (const bar of pyBars) {
+      if (bar?.tradeDate && bar.close > 0) byDate.set(bar.tradeDate, bar);
+    }
+    const merged = [...byDate.values()]
+      .sort((a, b) => String(a.tradeDate).localeCompare(String(b.tradeDate)))
+      .slice(-250);
+    return { dailyPrices: merged, dailyPricesLive: true };
+  }
+
+  return {
+    dailyPrices: pyBars.slice(-250),
+    dailyPricesLive: Boolean(hasDailyPriceRows && pyBars.length >= 30),
+  };
+}
+
 /**
  * Import all stocks from the Python CLI SQLite DB (`stockcat/data/stockcat.db`)
  * into the Web dashboard SQLite store (`stockStore`).
@@ -610,9 +638,7 @@ export async function importFromPythonSqlite({
       }
 
       const pyBars = (dailyBySym.get(sym) || []).slice(-250);
-      const dailyPrices = pyBars.length
-        ? pyBars
-        : (existing?.dailyPrices || []);
+      const { dailyPrices, dailyPricesLive } = mergeDailyPrices(existing, pyBars, hasDailyPriceRows);
       const lastBar = dailyPrices[dailyPrices.length - 1] || null;
       const val = valBySym.get(sym) || null;
 
@@ -784,7 +810,7 @@ export async function importFromPythonSqlite({
           : (existing?.evaluationIndex || []),
         expectedPriceRange: computed?.expectedPriceRange || existing?.expectedPriceRange || null,
         annualDividends,
-        dailyPricesLive: Boolean((hasDailyPriceRows && pyBars.length > 0) || existing?.dailyPricesLive),
+        dailyPricesLive,
         fundamentalsLive: Boolean(hasPyFinancials || existing?.fundamentalsLive),
         source: "python-sqlite",
         updatedAt: nowIso,
