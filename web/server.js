@@ -1259,10 +1259,10 @@ function mergeStoredWithCatalog(stored, cat) {
 }
 
 function buildStockSummary(stock) {
-  const qList = stock?.dupont?.quarterly;
-  const yList = stock?.dupont?.yearly;
-  const lastQ = Array.isArray(qList) && qList.length ? qList[qList.length - 1] : null;
-  const lastY = Array.isArray(yList) && yList.length ? yList[yList.length - 1] : null;
+  const qList = Array.isArray(stock?.dupont?.quarterly) ? stock.dupont.quarterly : [];
+  const yList = Array.isArray(stock?.dupont?.yearly) ? stock.dupont.yearly : [];
+  const last4Q = qList.slice(-4);
+  const lastY = yList.length ? yList[yList.length - 1] : null;
   return {
     symbol: stock.symbol,
     name: stock.name,
@@ -1289,7 +1289,7 @@ function buildStockSummary(stock) {
     latestCashDividend: stock.latestCashDividend ?? null,
     dividendStreakYears: stock.dividendStreakYears ?? null,
     dupont: {
-      quarterly: lastQ ? [lastQ] : [],
+      quarterly: last4Q,
       yearly: lastY ? [lastY] : [],
     },
     source: stock.source || "baseline",

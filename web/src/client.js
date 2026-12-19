@@ -151,15 +151,14 @@ const els = {
   detailRet3m: document.getElementById("detailRet3m"),
   detailRangeFill: document.getElementById("detailRangeFill"),
   detailRangeMarker: document.getElementById("detailRangeMarker"),
-  tilePe: document.getElementById("tilePe"),
-  tilePb: document.getElementById("tilePb"),
-  tileYield: document.getElementById("tileYield"),
-  tileEps: document.getElementById("tileEps"),
   tileRoe: document.getElementById("tileRoe"),
-  tileGm: document.getElementById("tileGm"),
-  tileOpm: document.getElementById("tileOpm"),
+  tileRoa: document.getElementById("tileRoa"),
+  tileRos: document.getElementById("tileRos"),
+  tileAto: document.getElementById("tileAto"),
+  tileEm: document.getElementById("tileEm"),
+  tileRevYoy: document.getElementById("tileRevYoy"),
   tileDebt: document.getElementById("tileDebt"),
-  tileDiv: document.getElementById("tileDiv"),
+  tileDupontPeriod: document.getElementById("tileDupontPeriod"),
   dupontControls: document.getElementById("dupontControls"),
   dupontFormula: document.getElementById("dupontFormula"),
   dupontPeriodToggle: document.getElementById("dupontPeriodToggle"),
@@ -466,7 +465,7 @@ const FILTER_METRICS = {
     defaultOp: ">=",
     aliases: ["roe"],
     step: "0.5",
-    suggestions: () => (state.dupontPeriod === "yearly" ? [10, 15, 20, 30] : [3, 5, 8, 10]),
+    suggestions: () => [10, 15, 20, 30],
   },
   roa: {
     label: "ROA%",
@@ -709,17 +708,41 @@ function setFilters(f) {
   applyFiltersAndRender();
 }
 
+function getActiveDupontPeriod(stock) {
+  const dupontData = stock?.dupont || { quarterly: [], yearly: [] };
+  if (state.dupontPeriod === "yearly" && dupontData.yearly?.length) return "yearly";
+  if (dupontData.quarterly?.length) return "quarterly";
+  if (dupontData.yearly?.length) return "yearly";
+  return state.dupontPeriod;
+}
+
 function getLatestDupont(stock) {
   const dupontData = stock?.dupont || { quarterly: [], yearly: [] };
-  let series = dupontData[state.dupontPeriod] || [];
-  if (!series.length) {
-    series = dupontData.quarterly?.length ? dupontData.quarterly : (dupontData.yearly || []);
-  }
+  const period = getActiveDupontPeriod(stock);
+  const series = dupontData[period] || [];
   return series.length ? series[series.length - 1] : null;
+}
+
+function getQuarterlyAnnualizedRoe(stock) {
+  const qSeries = stock?.dupont?.quarterly;
+  if (!Array.isArray(qSeries) || !qSeries.length) return null;
+  const recent = qSeries
+    .slice(-4)
+    .map((r) => Number(r?.roe))
+    .filter((v) => Number.isFinite(v));
+  if (!recent.length) return null;
+  const sum = recent.reduce((acc, v) => acc + v, 0);
+  const annualized = recent.length === 4 ? sum : (sum / recent.length) * 4;
+  return Number(annualized.toFixed(2));
 }
 
 function getStockMetricValue(stock, field) {
   if (field === "roe") {
+    const period = getActiveDupontPeriod(stock);
+    if (period === "quarterly") {
+      const ann = getQuarterlyAnnualizedRoe(stock);
+      if (ann !== null) return ann;
+    }
     const d = getLatestDupont(stock);
     return d?.roe ?? stock.roePct ?? null;
   }
@@ -1114,6 +1137,23 @@ function renderTable() {
   }
 }
 
+function renderMetricTiles(stock) {
+  if (!stock) return;
+  const dupont = getLatestDupont(stock);
+  els.tileRoe.textContent = fmtNum(getStockMetricValue(stock, "roe"), "%");
+  els.tileRoa.textContent = fmtNum(getStockMetricValue(stock, "roa"), "%");
+  els.tileRos.textContent = fmtNum(getStockMetricValue(stock, "ros"), "%");
+  els.tileAto.textContent = fmtNum(getStockMetricValue(stock, "ato"), "%");
+  els.tileEm.textContent = fmtNum(getStockMetricValue(stock, "em"));
+  els.tileRevYoy.textContent = fmtSigned(stock.revenueYoyPct, "%");
+  els.tileRevYoy.className = signClass(stock.revenueYoyPct);
+  els.tileDebt.textContent = fmtNum(stock.debtRatioPct, "%");
+
+  const periodLabel = state.dupontPeriod === "yearly" ? "Yearly" : "Quarterly";
+  const periodDate = dupont?.date || "";
+  els.tileDupontPeriod.textContent = periodDate ? `${periodDate} (${periodLabel})` : periodLabel;
+}
+
 // ── Stock Detail & Chart.js ──────────────────────────────────────────────────
 function renderDetail() {
   const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
@@ -1150,17 +1190,7 @@ function renderDetail() {
   els.detailRangeFill.style.width = `${posPct}%`;
   els.detailRangeMarker.style.left = `${posPct}%`;
 
-  els.tilePe.textContent = fmtNum(stock.peRatio);
-  els.tilePb.textContent = fmtNum(stock.pbRatio);
-  els.tileYield.textContent = fmtNum(stock.dividendYieldPct, "%");
-  els.tileEps.textContent = fmtNum(stock.ttmEps);
-  els.tileRoe.textContent = fmtNum(stock.roePct, "%");
-  els.tileGm.textContent = fmtNum(stock.grossMarginPct, "%");
-  els.tileOpm.textContent = fmtNum(stock.operatingMarginPct, "%");
-  els.tileDebt.textContent = fmtNum(stock.debtRatioPct, "%");
-  els.tileDiv.textContent = stock.latestCashDividend !== null && stock.latestCashDividend !== undefined
-    ? `${fmtNum(stock.latestCashDividend)} (${stock.dividendStreakYears || 0}y)`
-    : "—";
+  renderMetricTiles(stock);
 
   // Watchlist thesis state
   const saved = state.watchlists.get(stock.symbol);
@@ -3064,7 +3094,10 @@ document.querySelectorAll("#dupontPeriodToggle .period-btn").forEach((btn) => {
     state.dupontPeriod = btn.dataset.period;
     applyFiltersAndRender();
     const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
-    if (stock) renderChart(stock);
+    if (stock) {
+      renderMetricTiles(stock);
+      renderChart(stock);
+    }
   });
 });
 

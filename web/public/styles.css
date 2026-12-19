@@ -1227,6 +1227,10 @@ body {
   gap: 2px;
 }
 
+.tile-span-2 {
+  grid-column: span 2;
+}
+
 .tile span {
   font-size: 10px;
   color: var(--muted);
