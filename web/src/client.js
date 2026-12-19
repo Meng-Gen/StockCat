@@ -109,9 +109,6 @@ const els = {
   sidebarBackdrop: document.getElementById("sidebarBackdrop"),
   sidebarCountBadge: document.getElementById("sidebarCountBadge"),
   searchInput: document.getElementById("searchInput"),
-  syncForm: document.getElementById("syncForm"),
-  syncSymbolInput: document.getElementById("syncSymbolInput"),
-  syncBtn: document.getElementById("syncBtn"),
   refreshMarketBtn: document.getElementById("refreshMarketBtn"),
   colorToggleBtn: document.getElementById("colorToggleBtn"),
   authArea: document.getElementById("authArea"),
@@ -2889,27 +2886,6 @@ async function triggerSync(body, buttonEl) {
     buttonEl.textContent = origText;
   }
 }
-
-els.syncForm.addEventListener("submit", (e) => {
-  e.preventDefault();
-  const raw = els.syncSymbolInput.value.trim();
-  const symbols = [...new Set(raw.split(/[\s,;\u3001]+/).map((s) => s.trim().toUpperCase()).filter(Boolean))];
-  if (!symbols.length) {
-    showBanner("Enter one or more TWSE/TPEx symbols (e.g. 2330, 3034, 6669).", "error");
-    return;
-  }
-  if (symbols.length > 10) {
-    showBanner("Please sync at most 10 symbols per batch.", "error");
-    return;
-  }
-  const invalid = symbols.find((s) => !/^[A-Za-z0-9]{4,10}$/.test(s));
-  if (invalid) {
-    showBanner(`Invalid TWSE/TPEx stock symbol "${invalid}" (expected 4-10 letters/digits).`, "error");
-    return;
-  }
-  triggerSync(symbols.length === 1 ? { symbol: symbols[0] } : { symbols }, els.syncBtn);
-  els.syncSymbolInput.value = "";
-});
 
 els.refreshMarketBtn.addEventListener("click", () => {
   triggerSync({ mode: "market" }, els.refreshMarketBtn);

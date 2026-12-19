@@ -97,7 +97,6 @@ body {
 }
 
 .search-wrap input,
-.sync-form input,
 .save-preset-form input,
 .field input,
 .field select,
@@ -112,7 +111,6 @@ body {
 }
 
 .search-wrap input:focus,
-.sync-form input:focus,
 .save-preset-form input:focus,
 .field input:focus,
 .field select:focus,
@@ -122,15 +120,6 @@ body {
 
 .search-wrap input {
   width: 220px;
-}
-
-.sync-form {
-  display: flex;
-  gap: 6px;
-}
-
-.sync-form input {
-  width: 145px;
 }
 
 /* Buttons & Chips */
