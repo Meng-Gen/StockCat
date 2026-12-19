@@ -52,15 +52,19 @@ class ModernSyncService:
         database_url: str | None = None,
         cache_dir: str | Path | None = None,
         api_token: str | None = None,
+        request_delay: float = 0.5,
     ) -> None:
+        if request_delay < 0:
+            raise ValueError(f"request_delay must be >= 0, got {request_delay}")
         self.logger = logging.getLogger(__name__)
+        self.request_delay = request_delay
         self._owns_client = (
             isin_provider is None
             and finmind_provider is None
             and openapi_provider is None
         )
         shared_client = (
-            HttpClient(cache_dir=cache_dir, min_interval_seconds=0.5)
+            HttpClient(cache_dir=cache_dir, min_interval_seconds=request_delay)
             if self._owns_client
             else None
         )

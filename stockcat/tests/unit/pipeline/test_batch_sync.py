@@ -354,6 +354,127 @@ class BatchAndIncrementalSyncTest(unittest.TestCase):
             self.assertEqual(payload["records_stored"], 4)
             self.assertFalse(payload["rate_limited"])
 
+    def test_modern_sync_service_request_delay_configures_http_client(self):
+        with ModernSyncService(request_delay=6.5, cache_dir=None) as service:
+            self.assertEqual(service.request_delay, 6.5)
+            self.assertIsNotNone(service._shared_client)
+            self.assertEqual(service._shared_client.min_interval_seconds, 6.5)
+
+        with self.assertRaises(ValueError):
+            ModernSyncService(request_delay=-1.0, cache_dir=None)
+
+    def test_batch_sync_rate_limit_wait_retries_then_succeeds(self):
+        attempts: dict[str, int] = {"2330": 0, "2454": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sym = request.url.params["data_id"]
+            attempts[sym] += 1
+            if sym == "2454" and attempts[sym] <= 2:
+                return httpx.Response(402, json={"status": 402, "msg": "quota exceeded"})
+            return httpx.Response(
+                200,
+                json={
+                    "status": 200,
+                    "msg": "success",
+                    "data": [
+                        {
+                            "date": "2026-11-01",
+                            "stock_id": sym,
+                            "revenue": 123000,
+                            "revenue_month": 10,
+                            "revenue_year": 2026,
+                            "create_time": "2026-11-10",
+                        }
+                    ],
+                },
+            )
+
+        slept: list[float] = []
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_url = f"sqlite:///{Path(tmpdir) / 'wait.db'}"
+            ckpt = Path(tmpdir) / "ckpt.json"
+            client = HttpClient(transport=httpx.MockTransport(handler))
+            service = ModernSyncService(
+                finmind_provider=FinMindProvider(api_token="", http_client=client),
+                database_url=db_url,
+            )
+            runner = BatchSyncRunner(
+                service,
+                database_url=db_url,
+                checkpoint_path=ckpt,
+                sleep_fn=slept.append,
+            )
+            report = runner.run(
+                ["operating_revenue"],
+                symbols=["2330", "2454"],
+                start_date="2026-01-01",
+                rate_limit_wait=600.0,
+                max_rate_limit_retries=2,
+            )
+
+            self.assertFalse(report.rate_limited)
+            self.assertEqual(report.completed_count, 2)
+            self.assertEqual(report.records_stored, 2)
+            self.assertEqual(slept, [600.0, 600.0])
+
+    def test_batch_sync_rate_limit_wait_stops_after_max_retries(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(402, json={"status": 402, "msg": "quota exceeded"})
+
+        slept: list[float] = []
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_url = f"sqlite:///{Path(tmpdir) / 'wait_fail.db'}"
+            ckpt = Path(tmpdir) / "ckpt.json"
+            client = HttpClient(transport=httpx.MockTransport(handler))
+            service = ModernSyncService(
+                finmind_provider=FinMindProvider(api_token="", http_client=client),
+                database_url=db_url,
+            )
+            runner = BatchSyncRunner(
+                service,
+                database_url=db_url,
+                checkpoint_path=ckpt,
+                sleep_fn=slept.append,
+            )
+            report = runner.run(
+                ["operating_revenue"],
+                symbols=["2330"],
+                start_date="2026-01-01",
+                rate_limit_wait=120.0,
+                max_rate_limit_retries=1,
+            )
+
+            self.assertTrue(report.rate_limited)
+            self.assertEqual(report.completed_count, 0)
+            self.assertEqual(slept, [120.0])
+
+    def test_cli_sync_batch_passes_delay_and_rate_limit_wait(self):
+        parser = cli.build_parser()
+        args = parser.parse_args(
+            [
+                "sync-batch",
+                "--dataset",
+                "operating_revenue",
+                "--symbol",
+                "2330",
+                "--delay",
+                "6.5",
+                "--rate-limit-wait",
+                "3600",
+                "--max-rate-limit-retries",
+                "5",
+            ]
+        )
+        self.assertEqual(args.delay, 6.5)
+        self.assertEqual(args.rate_limit_wait, 3600.0)
+        self.assertEqual(args.max_rate_limit_retries, 5)
+
+        sync_args = parser.parse_args(
+            ["sync", "--dataset", "operating_revenue", "--symbol", "2330", "--delay", "12.5"]
+        )
+        self.assertEqual(sync_args.delay, 12.5)
+
 
 if __name__ == "__main__":
     unittest.main()
+

@@ -100,6 +100,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disable HTTP disk cache for this run.",
     )
     sync_parser.add_argument(
+        "--delay",
+        type=float,
+        default=0.5,
+        help="Minimum seconds to wait between live HTTP requests (default: 0.5; use e.g. 6.5 with FINMIND_API_TOKEN or 12.5 without).",
+    )
+    sync_parser.add_argument(
         "--store",
         action="store_true",
         help="Persist fetched records into database (defaults to SQLite at ./stockcat/data/stockcat.db).",
@@ -211,6 +217,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-cache",
         action="store_true",
         help="Disable HTTP disk cache.",
+    )
+    batch_parser.add_argument(
+        "--delay",
+        type=float,
+        default=0.5,
+        help="Minimum seconds to wait between live HTTP requests (default: 0.5; use e.g. 6.5 with FINMIND_API_TOKEN or 12.5 without).",
+    )
+    batch_parser.add_argument(
+        "--rate-limit-wait",
+        type=float,
+        default=0.0,
+        help="Seconds to sleep and retry when hitting HTTP 402/429 instead of stopping immediately (e.g. 3600 for FinMind hourly quota reset; default: 0).",
+    )
+    batch_parser.add_argument(
+        "--max-rate-limit-retries",
+        type=int,
+        default=3,
+        help="Max rate-limit wait retries per task when --rate-limit-wait > 0 (default: 3).",
     )
     batch_parser.add_argument(
         "--checkpoint",
@@ -363,8 +387,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "sync":
+        if args.delay < 0:
+            parser.error("--delay must be >= 0")
         cache_dir = None if args.no_cache else args.cache_dir
-        with ModernSyncService(cache_dir=cache_dir, database_url=args.database) as service:
+        with ModernSyncService(
+            cache_dir=cache_dir,
+            database_url=args.database,
+            request_delay=args.delay,
+        ) as service:
             feed = service.sync(
                 args.dataset,
                 source=args.source,
@@ -391,6 +421,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "sync-batch":
+        if args.delay < 0:
+            parser.error("--delay must be >= 0")
+        if args.rate_limit_wait < 0:
+            parser.error("--rate-limit-wait must be >= 0")
+        if args.max_rate_limit_retries < 0:
+            parser.error("--max-rate-limit-retries must be >= 0")
         datasets = _expand_datasets(args.datasets)
         symbols = resolve_symbols(
             symbols=args.symbols,
@@ -403,7 +439,11 @@ def main(argv: list[str] | None = None) -> int:
         checkpoint_path = None if args.no_checkpoint else args.checkpoint
         progress_fn = None if args.as_json else print
 
-        with ModernSyncService(cache_dir=cache_dir, database_url=args.database) as service:
+        with ModernSyncService(
+            cache_dir=cache_dir,
+            database_url=args.database,
+            request_delay=args.delay,
+        ) as service:
             runner = BatchSyncRunner(
                 service,
                 database_url=args.database,
@@ -425,6 +465,8 @@ def main(argv: list[str] | None = None) -> int:
                 resume=not args.no_checkpoint,
                 reset_checkpoint=args.reset_checkpoint,
                 fail_fast=args.fail_fast,
+                rate_limit_wait=args.rate_limit_wait,
+                max_rate_limit_retries=args.max_rate_limit_retries,
             )
 
         if args.as_json:

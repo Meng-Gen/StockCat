@@ -4,6 +4,7 @@ import datetime
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -217,6 +218,7 @@ class BatchSyncRunner:
         database_url: str | None = None,
         checkpoint_path: str | Path | None = DEFAULT_CHECKPOINT_PATH,
         progress_fn: Callable[[str], None] | None = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self.logger = logging.getLogger(__name__)
         self.sync_service = sync_service
@@ -224,6 +226,7 @@ class BatchSyncRunner:
         self._database_url = database_url
         self.checkpoint = BatchCheckpoint(checkpoint_path)
         self._progress_fn = progress_fn
+        self._sleep = sleep_fn
 
     def run(
         self,
@@ -242,9 +245,17 @@ class BatchSyncRunner:
         resume: bool = True,
         reset_checkpoint: bool = False,
         fail_fast: bool = False,
+        rate_limit_wait: float = 0.0,
+        max_rate_limit_retries: int = 3,
     ) -> BatchSyncReport:
         if not datasets:
             raise ValueError("At least one dataset must be specified")
+        if rate_limit_wait < 0:
+            raise ValueError(f"rate_limit_wait must be >= 0, got {rate_limit_wait}")
+        if max_rate_limit_retries < 0:
+            raise ValueError(
+                f"max_rate_limit_retries must be >= 0, got {max_rate_limit_retries}"
+            )
         for ds in datasets:
             if ds not in SUPPORTED_DATASETS:
                 raise ValueError(
@@ -328,49 +339,66 @@ class BatchSyncRunner:
                             )
                             continue
 
-                try:
-                    feed = self.sync_service.fetch(
-                        ds,
-                        source=effective_source,
-                        symbols=[symbol] if symbol is not None else None,
-                        start_date=task_start if symbol is not None else None,
-                        end_date=parsed_end if symbol is not None else None,
-                        market=market,
-                        common_stocks_only=common_stocks_only,
-                        use_cache=use_cache,
-                    )
-                    row_count = len(feed.get())
-                    if store and db is not None and row_count > 0:
-                        db.store(feed)
-                        report.records_stored += row_count
+                rate_limit_attempts = 0
+                while True:
+                    try:
+                        feed = self.sync_service.fetch(
+                            ds,
+                            source=effective_source,
+                            symbols=[symbol] if symbol is not None else None,
+                            start_date=task_start if symbol is not None else None,
+                            end_date=parsed_end if symbol is not None else None,
+                            market=market,
+                            common_stocks_only=common_stocks_only,
+                            use_cache=use_cache,
+                        )
+                        row_count = len(feed.get())
+                        if store and db is not None and row_count > 0:
+                            db.store(feed)
+                            report.records_stored += row_count
 
-                    report.completed_count += 1
-                    self.checkpoint.mark_completed(task_key, row_count if store else 0)
-                    self.checkpoint.save()
-                    start_info = f" start={task_start}" if symbol is not None else ""
-                    self._emit(
-                        f"[{idx}/{len(tasks)}] OK {task_key}{start_info} -> {row_count} records"
-                    )
-                except RateLimitError as exc:
-                    report.rate_limited = True
-                    report.errors[task_key] = str(exc)
-                    self.checkpoint.save()
-                    self._emit(
-                        f"[{idx}/{len(tasks)}] RATE LIMITED on {task_key}: {exc}. "
-                        "Progress saved; re-run to resume."
-                    )
-                    break
-                except KeyboardInterrupt:
-                    self.checkpoint.save()
-                    raise
-                except Exception as exc:
-                    report.failed_count += 1
-                    report.errors[task_key] = str(exc)
-                    self.checkpoint.mark_failed(task_key, str(exc))
-                    self.checkpoint.save()
-                    self._emit(f"[{idx}/{len(tasks)}] FAIL {task_key}: {exc}")
-                    if fail_fast:
+                        report.completed_count += 1
+                        self.checkpoint.mark_completed(task_key, row_count if store else 0)
+                        self.checkpoint.save()
+                        start_info = f" start={task_start}" if symbol is not None else ""
+                        self._emit(
+                            f"[{idx}/{len(tasks)}] OK {task_key}{start_info} -> {row_count} records"
+                        )
+                        break
+                    except RateLimitError as exc:
+                        if rate_limit_wait > 0 and rate_limit_attempts < max_rate_limit_retries:
+                            rate_limit_attempts += 1
+                            self.checkpoint.save()
+                            self._emit(
+                                f"[{idx}/{len(tasks)}] RATE LIMITED on {task_key}: {exc}. "
+                                f"Waiting {rate_limit_wait:g}s before retry "
+                                f"({rate_limit_attempts}/{max_rate_limit_retries})..."
+                            )
+                            self._sleep(rate_limit_wait)
+                            continue
+                        report.rate_limited = True
+                        report.errors[task_key] = str(exc)
+                        self.checkpoint.save()
+                        self._emit(
+                            f"[{idx}/{len(tasks)}] RATE LIMITED on {task_key}: {exc}. "
+                            "Progress saved; re-run to resume."
+                        )
+                        break
+                    except KeyboardInterrupt:
+                        self.checkpoint.save()
                         raise
+                    except Exception as exc:
+                        report.failed_count += 1
+                        report.errors[task_key] = str(exc)
+                        self.checkpoint.mark_failed(task_key, str(exc))
+                        self.checkpoint.save()
+                        self._emit(f"[{idx}/{len(tasks)}] FAIL {task_key}: {exc}")
+                        if fail_fast:
+                            raise
+                        break
+
+                if report.rate_limited:
+                    break
         finally:
             if owns_db and db is not None:
                 db.close()

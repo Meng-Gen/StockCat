@@ -52,6 +52,9 @@ stockcat sync-batch \
 
 # Sync active common stocks from SQLite stock_symbol table (chunked with --max-symbols)
 stockcat sync-batch --dataset operating_revenue --from-db --max-symbols 50 --start-date 2025-01-01
+
+# Gentle background backfill paced for FinMind hourly quotas (~6.5s with FINMIND_API_TOKEN, ~12.5s without)
+stockcat sync-batch --dataset all --from-db --start-date 2025-01-01 --delay 6.5 --rate-limit-wait 3600
 ```
 
 ### 3. Fundamental & valuation report / screening (`stockcat report` / `stockcat screen`)
