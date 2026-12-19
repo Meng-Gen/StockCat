@@ -473,7 +473,7 @@ const FILTER_METRICS = {
     defaultOp: ">=",
     aliases: ["roa"],
     step: "0.5",
-    suggestions: () => (state.dupontPeriod === "yearly" ? [5, 10, 15, 20] : [2, 3, 5, 8]),
+    suggestions: () => [5, 10, 15, 20],
   },
   ros: {
     label: "ROS%",
@@ -489,7 +489,7 @@ const FILTER_METRICS = {
     defaultOp: ">=",
     aliases: ["ato"],
     step: "1",
-    suggestions: () => (state.dupontPeriod === "yearly" ? [40, 60, 80, 100] : [10, 20, 35, 50]),
+    suggestions: () => [40, 60, 80, 100],
   },
   em: {
     label: "EM",
@@ -716,19 +716,11 @@ function getActiveDupontPeriod(stock) {
   return state.dupontPeriod;
 }
 
-function getLatestDupont(stock) {
-  const dupontData = stock?.dupont || { quarterly: [], yearly: [] };
-  const period = getActiveDupontPeriod(stock);
-  const series = dupontData[period] || [];
-  return series.length ? series[series.length - 1] : null;
-}
-
-function getQuarterlyAnnualizedRoe(stock) {
-  const qSeries = stock?.dupont?.quarterly;
-  if (!Array.isArray(qSeries) || !qSeries.length) return null;
-  const recent = qSeries
-    .slice(-4)
-    .map((r) => Number(r?.roe))
+function annualizeWindowMetric(series, endIdx, field) {
+  const startIdx = Math.max(0, endIdx - 3);
+  const recent = series
+    .slice(startIdx, endIdx + 1)
+    .map((r) => Number(r?.[field]))
     .filter((v) => Number.isFinite(v));
   if (!recent.length) return null;
   const sum = recent.reduce((acc, v) => acc + v, 0);
@@ -736,13 +728,26 @@ function getQuarterlyAnnualizedRoe(stock) {
   return Number(annualized.toFixed(2));
 }
 
+function getEffectiveDupontSeries(stock) {
+  const dupontData = stock?.dupont || { quarterly: [], yearly: [] };
+  const period = getActiveDupontPeriod(stock);
+  const rawSeries = dupontData[period] || [];
+  if (period !== "quarterly") return rawSeries;
+  return rawSeries.map((row, idx) => ({
+    ...row,
+    roe: annualizeWindowMetric(rawSeries, idx, "roe") ?? row.roe,
+    roa: annualizeWindowMetric(rawSeries, idx, "roa") ?? row.roa,
+    ato: annualizeWindowMetric(rawSeries, idx, "ato") ?? row.ato,
+  }));
+}
+
+function getLatestDupont(stock) {
+  const series = getEffectiveDupontSeries(stock);
+  return series.length ? series[series.length - 1] : null;
+}
+
 function getStockMetricValue(stock, field) {
   if (field === "roe") {
-    const period = getActiveDupontPeriod(stock);
-    if (period === "quarterly") {
-      const ann = getQuarterlyAnnualizedRoe(stock);
-      if (ann !== null) return ann;
-    }
     const d = getLatestDupont(stock);
     return d?.roe ?? stock.roePct ?? null;
   }
@@ -1597,19 +1602,17 @@ function renderChart(stock) {
   const commonPlugins = buildChartPlugins();
 
   if (active === "dupont") {
-    const dupontData = stock.dupont || { quarterly: [], yearly: [] };
-    let series = dupontData[state.dupontPeriod] || [];
-    if (!series.length) {
-      series = dupontData.quarterly?.length ? dupontData.quarterly : (dupontData.yearly || []);
-    }
+    const period = getActiveDupontPeriod(stock);
+    const series = getEffectiveDupontSeries(stock);
     const latest = series[series.length - 1];
     if (latest) {
+      const periodNote = period === "quarterly" ? ` · 4Q Ann. · ${latest.date}` : ` · ${latest.date}`;
       els.dupontFormula.innerHTML =
-        `${tip("ROE", "Return on Equity = Net Income / Shareholders' Equity (Net Margin × Asset Turnover × Equity Multiplier)")} <strong>${fmtNum(latest.roe, "%")}</strong> = ` +
+        `${tip("ROE", "Return on Equity = Net Income / Shareholders' Equity (4-quarter annualized when Quarterly)")} <strong>${fmtNum(latest.roe, "%")}</strong> = ` +
         `${tip("Net Margin", "Return on Sales (ROS) = Net Income / Revenue")} <strong>${fmtNum(latest.ros, "%")}</strong> × ` +
-        `${tip("Asset Turnover", "Total Asset Turnover (ATO) = Revenue / Total Assets")} <strong>${fmtNum(latest.ato, "%")}</strong> × ` +
+        `${tip("Asset Turnover", "Total Asset Turnover (ATO) = Revenue / Total Assets (4-quarter annualized when Quarterly)")} <strong>${fmtNum(latest.ato, "%")}</strong> × ` +
         `${tip("Equity Multiplier", "Financial Leverage (EM) = Total Assets / Shareholders' Equity")} <strong>${fmtNum(latest.equity_multiplier, "x")}</strong> ` +
-        `(${tip("ROA", "Return on Assets = Net Income / Total Assets (Net Margin × Asset Turnover)")} <strong>${fmtNum(latest.roa, "%")}</strong> · ${latest.date})`;
+        `(${tip("ROA", "Return on Assets = Net Income / Total Assets (4-quarter annualized when Quarterly)")} <strong>${fmtNum(latest.roa, "%")}</strong>${periodNote})`;
     } else {
       els.dupontFormula.textContent = "No DuPont data yet — click Sync Live Data to compute.";
     }
