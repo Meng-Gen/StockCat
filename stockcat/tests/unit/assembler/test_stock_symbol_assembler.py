@@ -1,25 +1,27 @@
 #-*- coding: utf-8 -*-
 
 from stockcat.assembler.stock_symbol_assembler import StockSymbolAssembler
-from stockcat.common.file_utils import FileUtils
-from stockcat.dao.operating_revenue_dao import OperatingRevenueDao
 
 import datetime
 import unittest
 
+
+def read_file(path):
+    with open(path, 'rb') as file_handle:
+        return file_handle.read()
+
+
 class StockSymbolAssemblerTest(unittest.TestCase):
     def setUp(self):
         self.assembler = StockSymbolAssembler()
-        self.file_utils = FileUtils()
 
     def tearDown(self):
         self.assembler = None
-        self.file_utils = None
     
     def test_assemble_stock_exchange_market(self):
         # online: http://isin.twse.com.tw/isin/C_public.jsp?strMode=2 
         path = './stockcat/tests/unit/data/stock_symbol/stock_exchange_market.html'
-        param = { 'content' : self.file_utils.read_file(path) }
+        param = { 'content' : read_file(path) }
         dao = self.assembler.assemble(param)
 
         actual = dao.get_column_name_list()
@@ -36,7 +38,7 @@ class StockSymbolAssemblerTest(unittest.TestCase):
     def test_assemble_otc_market(self):
         # online: http://isin.twse.com.tw/isin/C_public.jsp?strMode=4
         path = './stockcat/tests/unit/data/stock_symbol/otc_market.html'
-        param = { 'content' : self.file_utils.read_file(path) }
+        param = { 'content' : read_file(path) }
         dao = self.assembler.assemble(param)
 
         actual = dao.get_column_name_list()
