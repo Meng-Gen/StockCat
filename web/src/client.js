@@ -427,28 +427,22 @@ function initFirebaseBackend(firebaseConfig) {
   });
 }
 
-// ── Stock Loading (Firestore Web SDK when signed in, /api/stocks otherwise) ──
+// ── Stock Loading (Whole-Market OpenAPI Catalog + Stored Fundamentals via /api/stocks) ──
 async function loadStocks() {
   try {
-    let loaded = [];
-    if (!isLocalSqliteMode() && auth?.currentUser && db) {
-      const snap = await getDocs(collection(db, "stocks"));
-      if (!snap.empty) {
-        const docs = snap.docs
-          .map((d) => d.data())
-          .sort((a, b) => String(a.symbol).localeCompare(String(b.symbol)));
-        const hasDupont = docs.every((s) => s.dupont && (s.dupont.quarterly?.length || s.dupont.yearly?.length));
-        if (hasDupont) {
-          loaded = docs;
-        }
+    const resp = await fetch("/api/stocks");
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const json = await resp.json();
+    const prevFullBySym = new Map(
+      state.stocks.filter((s) => s && !s._summary).map((s) => [s.symbol, s]),
+    );
+    const loaded = (json.stocks || []).map((summary) => {
+      const prev = prevFullBySym.get(summary.symbol);
+      if (prev && prev.updatedAt === summary.updatedAt && prev.latestTradeDate === summary.latestTradeDate) {
+        return prev;
       }
-    }
-    if (!loaded.length) {
-      const resp = await fetch("/api/stocks");
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const json = await resp.json();
-      loaded = json.stocks || [];
-    }
+      return summary;
+    });
     state.stocks = loaded;
 
     if (!state.selectedSymbol && state.stocks.length) {
@@ -459,11 +453,7 @@ async function loadStocks() {
     applyFiltersAndRender();
     renderDetail();
   } catch (err) {
-    if (String(err?.message || "").includes("Missing or insufficient permissions")) {
-      handleFirestoreError(err, OperationType.LIST, "stocks");
-    } else {
-      showBanner(`Unable to load market data: ${err?.message || err}`, "error");
-    }
+    showBanner(`Unable to load market data: ${err?.message || err}`, "error");
   }
 }
 
@@ -932,6 +922,7 @@ function applyFiltersAndRender() {
   });
 
   state.filtered = matches;
+  state.renderLimit = 150;
   renderFilterPills();
   updateSortHeaders();
   renderTable();
@@ -975,7 +966,9 @@ function renderCompactList() {
     return;
   }
 
-  for (const s of state.filtered) {
+  const limit = state.renderLimit || 150;
+  const visible = state.filtered.slice(0, limit);
+  for (const s of visible) {
     const li = document.createElement("li");
     const btn = document.createElement("button");
     btn.type = "button";
@@ -1004,6 +997,21 @@ function renderCompactList() {
     li.appendChild(btn);
     els.compactStockList.appendChild(li);
   }
+
+  if (state.filtered.length > visible.length) {
+    const li = document.createElement("li");
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "compact-stock-btn muted-text";
+    moreBtn.textContent = `+${Math.min(200, state.filtered.length - visible.length)} more`;
+    moreBtn.title = `Showing ${visible.length} of ${state.filtered.length}`;
+    moreBtn.addEventListener("click", () => {
+      state.renderLimit = limit + 200;
+      renderTable();
+    });
+    li.appendChild(moreBtn);
+    els.compactStockList.appendChild(li);
+  }
 }
 
 function renderTable() {
@@ -1024,7 +1032,9 @@ function renderTable() {
     return;
   }
 
-  for (const s of state.filtered) {
+  const limit = state.renderLimit || 150;
+  const visible = state.filtered.slice(0, limit);
+  for (const s of visible) {
     const tr = document.createElement("tr");
     if (s.symbol === state.selectedSymbol) tr.classList.add("selected");
 
@@ -1086,6 +1096,25 @@ function renderTable() {
     });
     els.stocksTableBody.appendChild(tr);
   }
+
+  if (state.filtered.length > visible.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 11;
+    td.style.textAlign = "center";
+    td.style.padding = "10px";
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "btn btn-secondary btn-sm";
+    moreBtn.textContent = `Show more (${visible.length} of ${state.filtered.length})`;
+    moreBtn.addEventListener("click", () => {
+      state.renderLimit = limit + 200;
+      renderTable();
+    });
+    td.appendChild(moreBtn);
+    tr.appendChild(td);
+    els.stocksTableBody.appendChild(tr);
+  }
 }
 
 // ── Stock Detail & Chart.js ──────────────────────────────────────────────────
@@ -1144,7 +1173,37 @@ function renderDetail() {
   els.removeWatchlistBtn.classList.toggle("hidden", !saved);
 
   renderChart(stock);
-  scheduleAutoHydrate(stock);
+  if (stock._summary) {
+    ensureStockDetail(stock);
+  } else {
+    scheduleAutoHydrate(stock);
+  }
+}
+
+const detailInFlight = new Set();
+
+async function ensureStockDetail(stock) {
+  if (!stock || !stock._summary || detailInFlight.has(stock.symbol)) return;
+  const targetSymbol = stock.symbol;
+  detailInFlight.add(targetSymbol);
+  try {
+    const resp = await fetch(`/api/stocks/${encodeURIComponent(targetSymbol)}`);
+    if (!resp.ok) return;
+    const json = await resp.json();
+    if (json?.stock) {
+      const idx = state.stocks.findIndex((s) => s.symbol === json.stock.symbol);
+      if (idx >= 0) {
+        state.stocks[idx] = json.stock;
+      }
+      if (state.selectedSymbol === json.stock.symbol) {
+        renderDetail();
+      }
+    }
+  } catch (err) {
+    console.warn(`Detail fetch skipped for ${targetSymbol}:`, err);
+  } finally {
+    detailInFlight.delete(targetSymbol);
+  }
 }
 
 let hydrateTimer = null;

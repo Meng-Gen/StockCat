@@ -57,19 +57,43 @@ if (USE_SQLITE) {
   adminAuth = getAdminAuth(adminApp);
   const db = getAdminFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
+  let firestoreCache = null;
+
   stockStore = {
     async getAllStocks() {
+      if (firestoreCache) {
+        return [...firestoreCache.values()].sort((a, b) =>
+          String(a.symbol).localeCompare(String(b.symbol)),
+        );
+      }
       const snap = await db.collection("stocks").get();
-      return snap.docs
-        .map((d) => d.data())
-        .sort((a, b) => String(a.symbol).localeCompare(String(b.symbol)));
+      const map = new Map();
+      for (const d of snap.docs) {
+        const data = d.data();
+        if (data?.symbol) map.set(data.symbol, data);
+      }
+      firestoreCache = map;
+      return [...map.values()].sort((a, b) =>
+        String(a.symbol).localeCompare(String(b.symbol)),
+      );
     },
     async getStock(symbol) {
+      if (firestoreCache && firestoreCache.has(symbol)) {
+        return firestoreCache.get(symbol);
+      }
       const snap = await db.collection("stocks").doc(symbol).get();
-      return snap.exists ? snap.data() : null;
+      if (!snap.exists) return null;
+      const data = snap.data();
+      if (firestoreCache && data?.symbol) {
+        firestoreCache.set(data.symbol, data);
+      }
+      return data;
     },
     async setStock(stock) {
       await db.collection("stocks").doc(stock.symbol).set(stock);
+      if (firestoreCache && stock?.symbol) {
+        firestoreCache.set(stock.symbol, stock);
+      }
     },
     async setStocksBatch(stocks) {
       if (!stocks.length) return;
@@ -80,6 +104,11 @@ if (USE_SQLITE) {
         }
         await batch.commit();
       }
+      if (firestoreCache) {
+        for (const stock of stocks) {
+          if (stock?.symbol) firestoreCache.set(stock.symbol, stock);
+        }
+      }
     },
     async mergeStocksBatch(items) {
       if (!items.length) return;
@@ -89,6 +118,12 @@ if (USE_SQLITE) {
           batch.set(db.collection("stocks").doc(symbol), patch, { merge: true });
         }
         await batch.commit();
+      }
+      if (firestoreCache) {
+        for (const { symbol, patch } of items) {
+          const prev = firestoreCache.get(symbol) || { symbol };
+          firestoreCache.set(symbol, { ...prev, ...patch });
+        }
       }
     },
   };
@@ -988,6 +1023,283 @@ async function refreshTrackedFromOpenApi(existingStocks) {
   return updates.length;
 }
 
+// ── Whole-Market TWSE + TPEx OpenAPI Catalog (In-Memory, Zero FinMind Quota) ─
+
+const CATALOG_TTL_MS = 30 * 60 * 1000;
+const COMMON_STOCK_SYMBOL_RE = /^[1-9][0-9]{3}$/;
+let marketCatalogCache = { map: new Map(), fetchedAt: 0, inFlight: null };
+
+async function fetchWholeMarketCatalogFromOpenApi() {
+  const [
+    twseInfoRes,
+    tpexInfoRes,
+    twsePriceRes,
+    twseValRes,
+    tpexPriceRes,
+    tpexValRes,
+    twseRevRes,
+    tpexRevRes,
+  ] = await Promise.allSettled([
+    fetchJsonWithTimeout("https://openapi.twse.com.tw/v1/opendata/t187ap03_L", 25000),
+    fetchJsonWithTimeout("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O", 25000),
+    fetchJsonWithTimeout("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", 25000),
+    fetchJsonWithTimeout("https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL", 25000),
+    fetchJsonWithTimeout("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes", 25000),
+    fetchJsonWithTimeout("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis", 25000),
+    fetchJsonWithTimeout("https://openapi.twse.com.tw/v1/opendata/t187ap05_L", 25000),
+    fetchJsonWithTimeout("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O", 25000),
+  ]);
+
+  const map = new Map();
+  const nowIso = new Date().toISOString();
+
+  const ensureEntry = (symbol, market) => {
+    if (!COMMON_STOCK_SYMBOL_RE.test(symbol)) return null;
+    let entry = map.get(symbol);
+    if (!entry) {
+      entry = {
+        symbol,
+        name: symbol,
+        market,
+        industry: "",
+        latestTradeDate: null,
+        closePrice: null,
+        spread: null,
+        peRatio: null,
+        pbRatio: null,
+        dividendYieldPct: null,
+        high52w: null,
+        low52w: null,
+        return1mPct: null,
+        return3mPct: null,
+        revenueYoyPct: null,
+        revenueMomPct: null,
+        grossMarginPct: null,
+        operatingMarginPct: null,
+        netMarginPct: null,
+        roePct: null,
+        debtRatioPct: null,
+        ttmEps: null,
+        latestCashDividend: null,
+        dividendStreakYears: null,
+        dupont: { quarterly: [], yearly: [] },
+        dailyPrices: [],
+        monthlyRevenue: [],
+        quarterlyFinancials: [],
+        annualDividends: [],
+        source: "openapi-catalog",
+        fundamentalsLive: false,
+        dailyPricesLive: false,
+        updatedAt: nowIso,
+      };
+      map.set(symbol, entry);
+    }
+    return entry;
+  };
+
+  if (twseInfoRes.status === "fulfilled" && Array.isArray(twseInfoRes.value)) {
+    for (const r of twseInfoRes.value) {
+      const sym = String(r["公司代號"] || "").trim();
+      const entry = ensureEntry(sym, "上市");
+      if (!entry) continue;
+      const name = String(r["公司簡稱"] || r["公司名稱"] || "").trim();
+      if (name) entry.name = name;
+    }
+  }
+  if (tpexInfoRes.status === "fulfilled" && Array.isArray(tpexInfoRes.value)) {
+    for (const r of tpexInfoRes.value) {
+      const sym = String(r.SecuritiesCompanyCode || "").trim();
+      const entry = ensureEntry(sym, "上櫃");
+      if (!entry) continue;
+      const name = String(r.CompanyAbbreviation || r.CompanyName || "").trim();
+      if (name) entry.name = name;
+    }
+  }
+
+  const applyRevenue = (res, market) => {
+    if (res.status !== "fulfilled" || !Array.isArray(res.value)) return;
+    for (const r of res.value) {
+      const sym = String(r["公司代號"] || "").trim();
+      const entry = ensureEntry(sym, market);
+      if (!entry) continue;
+      const name = String(r["公司名稱"] || "").trim();
+      if (name && entry.name === sym) entry.name = name;
+      const ind = String(r["產業別"] || "").trim();
+      if (ind && !/^\d+$/.test(ind)) entry.industry = ind;
+      const yoy = parseNum(r["營業收入-去年同月增減(%)"]);
+      const mom = parseNum(r["營業收入-上月比較增減(%)"]);
+      if (yoy !== null) entry.revenueYoyPct = Number(yoy.toFixed(2));
+      if (mom !== null) entry.revenueMomPct = Number(mom.toFixed(2));
+    }
+  };
+  applyRevenue(twseRevRes, "上市");
+  applyRevenue(tpexRevRes, "上櫃");
+
+  if (twsePriceRes.status === "fulfilled" && Array.isArray(twsePriceRes.value)) {
+    for (const r of twsePriceRes.value) {
+      const sym = String(r.Code || "").trim();
+      const entry = map.get(sym);
+      if (!entry) continue;
+      const close = parseNum(r.ClosingPrice);
+      if (close && close > 0) {
+        entry.closePrice = close;
+        entry.spread = parseNum(r.Change) ?? 0;
+        const td = parseRocDate(r.Date);
+        if (td) entry.latestTradeDate = td;
+      }
+      const name = String(r.Name || "").trim();
+      if (name && entry.name === sym) entry.name = name;
+    }
+  }
+  if (tpexPriceRes.status === "fulfilled" && Array.isArray(tpexPriceRes.value)) {
+    for (const r of tpexPriceRes.value) {
+      const sym = String(r.SecuritiesCompanyCode || "").trim();
+      const entry = map.get(sym);
+      if (!entry) continue;
+      const close = parseNum(r.Close);
+      if (close && close > 0) {
+        entry.closePrice = close;
+        entry.spread = parseNum(r.Change) ?? 0;
+        const td = parseRocDate(r.Date);
+        if (td) entry.latestTradeDate = td;
+      }
+      const name = String(r.CompanyName || "").trim();
+      if (name && entry.name === sym) entry.name = name;
+    }
+  }
+
+  if (twseValRes.status === "fulfilled" && Array.isArray(twseValRes.value)) {
+    for (const r of twseValRes.value) {
+      const sym = String(r.Code || "").trim();
+      const entry = map.get(sym);
+      if (!entry) continue;
+      const pe = parseNum(r.PEratio);
+      const pb = parseNum(r.PBratio);
+      const yld = parseNum(r.DividendYield);
+      if (pe !== null) entry.peRatio = pe;
+      if (pb !== null) entry.pbRatio = pb;
+      if (yld !== null) entry.dividendYieldPct = yld;
+    }
+  }
+  if (tpexValRes.status === "fulfilled" && Array.isArray(tpexValRes.value)) {
+    for (const r of tpexValRes.value) {
+      const sym = String(r.SecuritiesCompanyCode || "").trim();
+      const entry = map.get(sym);
+      if (!entry) continue;
+      const pe = parseNum(r.PriceEarningRatio);
+      const pb = parseNum(r.PriceBookRatio);
+      const yld = parseNum(r.YieldRatio);
+      if (pe !== null) entry.peRatio = pe;
+      if (pb !== null) entry.pbRatio = pb;
+      if (yld !== null) entry.dividendYieldPct = yld;
+    }
+  }
+
+  return map;
+}
+
+async function getWholeMarketCatalog({ force = false } = {}) {
+  const effectiveTtl = marketCatalogCache.map.size >= 1500 ? CATALOG_TTL_MS : 2 * 60 * 1000;
+  const fresh =
+    !force &&
+    marketCatalogCache.map.size > 0 &&
+    Date.now() - marketCatalogCache.fetchedAt < effectiveTtl;
+  if (fresh) return marketCatalogCache.map;
+
+  if (!marketCatalogCache.inFlight) {
+    marketCatalogCache.inFlight = fetchWholeMarketCatalogFromOpenApi()
+      .then((map) => {
+        if (map.size > 0) {
+          marketCatalogCache.map = map;
+          marketCatalogCache.fetchedAt = Date.now();
+        }
+        return marketCatalogCache.map;
+      })
+      .catch((err) => {
+        console.warn("Whole-market OpenAPI catalog refresh failed:", err?.message || err);
+        return marketCatalogCache.map;
+      })
+      .finally(() => {
+        marketCatalogCache.inFlight = null;
+      });
+  }
+  return marketCatalogCache.inFlight;
+}
+
+function mergeStoredWithCatalog(stored, cat) {
+  if (!stored) return cat;
+  if (!cat) return stored;
+  const merged = { ...stored };
+  if (!merged.name || merged.name === merged.symbol) merged.name = cat.name;
+  if (!merged.market) merged.market = cat.market;
+  if (!merged.industry && cat.industry) merged.industry = cat.industry;
+
+  const catNewer =
+    cat.latestTradeDate &&
+    (!merged.latestTradeDate || String(cat.latestTradeDate) >= String(merged.latestTradeDate));
+  if (cat.closePrice !== null && (catNewer || merged.closePrice === null || merged.closePrice === undefined)) {
+    merged.closePrice = cat.closePrice;
+    merged.spread = cat.spread;
+    if (cat.latestTradeDate) merged.latestTradeDate = cat.latestTradeDate;
+  }
+  if (cat.peRatio !== null && (catNewer || merged.peRatio === null || merged.peRatio === undefined)) {
+    merged.peRatio = cat.peRatio;
+  }
+  if (cat.pbRatio !== null && (catNewer || merged.pbRatio === null || merged.pbRatio === undefined)) {
+    merged.pbRatio = cat.pbRatio;
+  }
+  if (cat.dividendYieldPct !== null && (catNewer || merged.dividendYieldPct === null || merged.dividendYieldPct === undefined)) {
+    merged.dividendYieldPct = cat.dividendYieldPct;
+  }
+  if (!merged.fundamentalsLive) {
+    if (cat.revenueYoyPct !== null) merged.revenueYoyPct = cat.revenueYoyPct;
+    if (cat.revenueMomPct !== null) merged.revenueMomPct = cat.revenueMomPct;
+  }
+  return merged;
+}
+
+function buildStockSummary(stock) {
+  const qList = stock?.dupont?.quarterly;
+  const yList = stock?.dupont?.yearly;
+  const lastQ = Array.isArray(qList) && qList.length ? qList[qList.length - 1] : null;
+  const lastY = Array.isArray(yList) && yList.length ? yList[yList.length - 1] : null;
+  return {
+    symbol: stock.symbol,
+    name: stock.name,
+    market: stock.market,
+    industry: stock.industry || "",
+    latestTradeDate: stock.latestTradeDate || null,
+    closePrice: stock.closePrice ?? null,
+    spread: stock.spread ?? null,
+    peRatio: stock.peRatio ?? null,
+    pbRatio: stock.pbRatio ?? null,
+    dividendYieldPct: stock.dividendYieldPct ?? null,
+    high52w: stock.high52w ?? null,
+    low52w: stock.low52w ?? null,
+    return1mPct: stock.return1mPct ?? null,
+    return3mPct: stock.return3mPct ?? null,
+    revenueYoyPct: stock.revenueYoyPct ?? null,
+    revenueMomPct: stock.revenueMomPct ?? null,
+    grossMarginPct: stock.grossMarginPct ?? null,
+    operatingMarginPct: stock.operatingMarginPct ?? null,
+    netMarginPct: stock.netMarginPct ?? null,
+    roePct: stock.roePct ?? null,
+    debtRatioPct: stock.debtRatioPct ?? null,
+    ttmEps: stock.ttmEps ?? null,
+    latestCashDividend: stock.latestCashDividend ?? null,
+    dividendStreakYears: stock.dividendStreakYears ?? null,
+    dupont: {
+      quarterly: lastQ ? [lastQ] : [],
+      yearly: lastY ? [lastY] : [],
+    },
+    source: stock.source || "baseline",
+    fundamentalsLive: Boolean(stock.fundamentalsLive),
+    dailyPricesLive: Boolean(stock.dailyPricesLive),
+    updatedAt: stock.updatedAt || null,
+    _summary: true,
+  };
+}
+
 // ── Auth Middleware for Privileged Sync Routes ──────────────────────────────
 
 async function requireVerifiedUser(req, res, next) {
@@ -1223,12 +1535,48 @@ app.get("/api/config", (_req, res) => {
 
 app.get("/api/stocks", async (_req, res) => {
   try {
-    await ensureStocksSeeded();
-    const stocks = await stockStore.getAllStocks();
-    res.json({ stocks });
+    const [, catalog] = await Promise.all([ensureStocksSeeded(), getWholeMarketCatalog()]);
+    const stored = await stockStore.getAllStocks();
+    const mergedBySym = new Map();
+
+    for (const [sym, cat] of catalog.entries()) {
+      mergedBySym.set(sym, cat);
+    }
+    for (const s of stored) {
+      mergedBySym.set(s.symbol, mergeStoredWithCatalog(s, catalog.get(s.symbol)));
+    }
+
+    const stocks = [...mergedBySym.values()]
+      .sort((a, b) => String(a.symbol).localeCompare(String(b.symbol)))
+      .map(buildStockSummary);
+
+    res.json({ stocks, totalCount: stocks.length });
   } catch (err) {
     console.error("GET /api/stocks failed:", err);
     res.status(500).json({ error: "Failed to load stocks." });
+  }
+});
+
+app.get("/api/stocks/:symbol", async (req, res) => {
+  try {
+    await ensureStocksSeeded();
+    const cleanSymbol = String(req.params.symbol || "").trim().toUpperCase();
+    if (!/^[A-Za-z0-9]{4,10}$/.test(cleanSymbol)) {
+      return res.status(400).json({ error: "Invalid stock symbol." });
+    }
+    const [stored, catalog] = await Promise.all([
+      stockStore.getStock(cleanSymbol),
+      getWholeMarketCatalog(),
+    ]);
+    const cat = catalog.get(cleanSymbol);
+    if (!stored && !cat) {
+      return res.status(404).json({ error: "Stock not found." });
+    }
+    const stock = mergeStoredWithCatalog(stored, cat);
+    return res.json({ stock });
+  } catch (err) {
+    console.error("GET /api/stocks/:symbol failed:", err);
+    return res.status(500).json({ error: "Failed to load stock details." });
   }
 });
 
@@ -1244,7 +1592,11 @@ app.post("/api/stocks/:symbol/hydrate", async (req, res) => {
     if (!/^[A-Za-z0-9]{4,10}$/.test(cleanSymbol)) {
       return res.status(400).json({ error: "Invalid stock symbol." });
     }
-    const existing = await stockStore.getStock(cleanSymbol);
+    const [stored, catalog] = await Promise.all([
+      stockStore.getStock(cleanSymbol),
+      getWholeMarketCatalog(),
+    ]);
+    const existing = mergeStoredWithCatalog(stored, catalog.get(cleanSymbol));
     if (!existing) {
       return res.status(404).json({ error: "Symbol is not in the tracked universe." });
     }
@@ -1290,8 +1642,12 @@ app.post("/api/sync", requireVerifiedUser, async (req, res) => {
     const { symbol, symbols, mode } = req.body || {};
 
     if (mode === "market") {
-      const existing = await stockStore.getAllStocks();
-      const updatedCount = await refreshTrackedFromOpenApi(existing);
+      const [existing, catalog] = await Promise.all([
+        stockStore.getAllStocks(),
+        getWholeMarketCatalog({ force: true }),
+      ]);
+      const updatedStored = await refreshTrackedFromOpenApi(existing);
+      const updatedCount = Math.max(updatedStored, catalog.size);
       return res.json({ updatedCount, mode: "market" });
     }
 
@@ -1312,9 +1668,14 @@ app.post("/api/sync", requireVerifiedUser, async (req, res) => {
       return res.status(400).json({ error: `Invalid Taiwan stock symbol "${invalid}" (expected 4-10 letters/digits, e.g. 2330 or 6894).` });
     }
 
+    const catalog = await getWholeMarketCatalog();
+
     if (uniqueSymbols.length === 1) {
       const cleanSymbol = uniqueSymbols[0];
-      const existing = await stockStore.getStock(cleanSymbol);
+      const existing = mergeStoredWithCatalog(
+        await stockStore.getStock(cleanSymbol),
+        catalog.get(cleanSymbol),
+      );
       const synced = await syncSingleSymbolFromLive(cleanSymbol, existing);
       await stockStore.setStock(synced);
       return res.json({ stock: synced });
@@ -1324,7 +1685,10 @@ app.post("/api/sync", requireVerifiedUser, async (req, res) => {
     const failed = [];
     for (const sym of uniqueSymbols) {
       try {
-        const existing = await stockStore.getStock(sym);
+        const existing = mergeStoredWithCatalog(
+          await stockStore.getStock(sym),
+          catalog.get(sym),
+        );
         const synced = await syncSingleSymbolFromLive(sym, existing);
         await stockStore.setStock(synced);
         syncedStocks.push(synced);
