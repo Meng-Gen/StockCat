@@ -158,6 +158,11 @@ const els = {
   tileEm: document.getElementById("tileEm"),
   tileRevYoy: document.getElementById("tileRevYoy"),
   tileDebt: document.getElementById("tileDebt"),
+  tileCurr: document.getElementById("tileCurr"),
+  tileQuick: document.getElementById("tileQuick"),
+  tileFcf: document.getElementById("tileFcf"),
+  tileExpRoeH: document.getElementById("tileExpRoeH"),
+  tileExpRoeL: document.getElementById("tileExpRoeL"),
   tileDupontPeriod: document.getElementById("tileDupontPeriod"),
   dupontControls: document.getElementById("dupontControls"),
   dupontFormula: document.getElementById("dupontFormula"),
@@ -515,6 +520,46 @@ const FILTER_METRICS = {
     step: "5",
     suggestions: () => [30, 50, 60, 70],
   },
+  currentRatioPct: {
+    label: "Curr%",
+    unit: "%",
+    defaultOp: ">=",
+    aliases: ["curr", "current", "currentratio"],
+    step: "10",
+    suggestions: () => [100, 150, 200, 300],
+  },
+  quickRatioPct: {
+    label: "Quick%",
+    unit: "%",
+    defaultOp: ">=",
+    aliases: ["quick", "quickratio"],
+    step: "10",
+    suggestions: () => [100, 150, 200, 300],
+  },
+  freeCashFlowBn: {
+    label: "FCF",
+    unit: "",
+    defaultOp: ">=",
+    aliases: ["fcf", "freecashflow"],
+    step: "1",
+    suggestions: () => [0, 5, 10, 50],
+  },
+  expRoeHighPct: {
+    label: "ExpROE H%",
+    unit: "%",
+    defaultOp: ">=",
+    aliases: ["exproeh", "exproehigh"],
+    step: "0.5",
+    suggestions: () => [3, 5, 8, 10],
+  },
+  expRoeLowPct: {
+    label: "ExpROE L%",
+    unit: "%",
+    defaultOp: ">=",
+    aliases: ["exproel", "exproelow"],
+    step: "0.5",
+    suggestions: () => [5, 8, 10, 15],
+  },
   peRatio: {
     label: "P/E",
     unit: "",
@@ -758,6 +803,29 @@ function getStockMetricValue(stock, field) {
   }
   if (field === "ato") return getLatestDupont(stock)?.ato ?? null;
   if (field === "em") return getLatestDupont(stock)?.equity_multiplier ?? null;
+  if (field === "currentRatioPct") {
+    if (stock.currentRatioPct !== undefined && stock.currentRatioPct !== null) return stock.currentRatioPct;
+    const list = stock.liquidityRatios;
+    return Array.isArray(list) && list.length ? list[list.length - 1]?.currentRatioPct ?? null : null;
+  }
+  if (field === "quickRatioPct") {
+    if (stock.quickRatioPct !== undefined && stock.quickRatioPct !== null) return stock.quickRatioPct;
+    const list = stock.liquidityRatios;
+    return Array.isArray(list) && list.length ? list[list.length - 1]?.quickRatioPct ?? null : null;
+  }
+  if (field === "freeCashFlowBn") {
+    if (stock.freeCashFlowBn !== undefined && stock.freeCashFlowBn !== null) return stock.freeCashFlowBn;
+    const list = stock.cashFlowSeries;
+    return Array.isArray(list) && list.length ? list[list.length - 1]?.freeCashFlowBn ?? null : null;
+  }
+  if (field === "expRoeHighPct") {
+    if (stock.expRoeHighPct !== undefined && stock.expRoeHighPct !== null) return stock.expRoeHighPct;
+    return stock.expectedPriceRange?.avgHighExpectedRoePct ?? null;
+  }
+  if (field === "expRoeLowPct") {
+    if (stock.expRoeLowPct !== undefined && stock.expRoeLowPct !== null) return stock.expRoeLowPct;
+    return stock.expectedPriceRange?.avgLowExpectedRoePct ?? null;
+  }
   return stock[field];
 }
 
@@ -1049,7 +1117,7 @@ function renderTable() {
   if (!state.filtered.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 11;
+    td.colSpan = 16;
     td.className = "empty-cell";
     td.textContent = "No stocks match your current filters.";
     tr.appendChild(td);
@@ -1103,6 +1171,11 @@ function renderTable() {
       { text: fmtNum(getStockMetricValue(s, "em")), cls: "num" },
       { text: fmtSigned(s.revenueYoyPct, "%"), cls: `num ${signClass(s.revenueYoyPct)}` },
       { text: fmtNum(s.debtRatioPct, "%"), cls: "num" },
+      { text: fmtNum(getStockMetricValue(s, "currentRatioPct"), "%"), cls: "num" },
+      { text: fmtNum(getStockMetricValue(s, "quickRatioPct"), "%"), cls: "num" },
+      { text: fmtNum(getStockMetricValue(s, "freeCashFlowBn")), cls: `num ${signClass(getStockMetricValue(s, "freeCashFlowBn"))}` },
+      { text: fmtNum(getStockMetricValue(s, "expRoeHighPct"), "%"), cls: "num" },
+      { text: fmtNum(getStockMetricValue(s, "expRoeLowPct"), "%"), cls: "num" },
     ];
     for (const c of cells) {
       const td = document.createElement("td");
@@ -1125,7 +1198,7 @@ function renderTable() {
   if (state.filtered.length > visible.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 11;
+    td.colSpan = 16;
     td.style.textAlign = "center";
     td.style.padding = "10px";
     const moreBtn = document.createElement("button");
@@ -1153,6 +1226,15 @@ function renderMetricTiles(stock) {
   els.tileRevYoy.textContent = fmtSigned(stock.revenueYoyPct, "%");
   els.tileRevYoy.className = signClass(stock.revenueYoyPct);
   els.tileDebt.textContent = fmtNum(stock.debtRatioPct, "%");
+  if (els.tileCurr) els.tileCurr.textContent = fmtNum(getStockMetricValue(stock, "currentRatioPct"), "%");
+  if (els.tileQuick) els.tileQuick.textContent = fmtNum(getStockMetricValue(stock, "quickRatioPct"), "%");
+  if (els.tileFcf) {
+    const fcfVal = getStockMetricValue(stock, "freeCashFlowBn");
+    els.tileFcf.textContent = fmtNum(fcfVal);
+    els.tileFcf.className = signClass(fcfVal);
+  }
+  if (els.tileExpRoeH) els.tileExpRoeH.textContent = fmtNum(getStockMetricValue(stock, "expRoeHighPct"), "%");
+  if (els.tileExpRoeL) els.tileExpRoeL.textContent = fmtNum(getStockMetricValue(stock, "expRoeLowPct"), "%");
 
   const periodLabel = state.dupontPeriod === "yearly" ? "Yearly" : "Quarterly";
   const periodDate = dupont?.date || "";

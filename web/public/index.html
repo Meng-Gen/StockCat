@@ -169,10 +169,15 @@
                     <th class="num sortable" data-sort-field="em" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by EM — Equity Multiplier / Financial Leverage (Total Assets / Equity)"><span>EM</span><span class="sort-ind" aria-hidden="true"></span></button></th>
                     <th class="num sortable" data-sort-field="revenueYoyPct" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Revenue YoY %"><span>Rev YoY%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
                     <th class="num sortable" data-sort-field="debtRatioPct" data-default-dir="asc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Debt Ratio %"><span>Debt%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="currentRatioPct" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Current Ratio % (Current Assets / Current Liabilities)"><span>Curr%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="quickRatioPct" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Quick Ratio % ((Current Assets - Inventory - Prepayments) / Current Liabilities)"><span>Quick%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="freeCashFlowBn" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Latest Quarterly Free Cash Flow (100M TWD)"><span>FCF</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="expRoeHighPct" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Avg High Expected ROE % (at yearly high prices)"><span>ExpROE H%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="expRoeLowPct" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Avg Low Expected ROE % (at yearly low prices)"><span>ExpROE L%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
                   </tr>
                 </thead>
                 <tbody id="stocksTableBody">
-                  <tr><td colspan="11" class="empty-cell">Loading Taiwan stock data...</td></tr>
+                  <tr><td colspan="16" class="empty-cell">Loading Taiwan stock data...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -303,7 +308,12 @@
                 <div class="tile"><span><abbr class="term-tip" data-tip="Equity Multiplier / Financial Leverage = Total Assets / Equity (synced with left sidebar)" tabindex="0">EM</abbr></span><strong id="tileEm">—</strong></div>
                 <div class="tile"><span><abbr class="term-tip" data-tip="Latest Monthly Revenue Year-over-Year Growth %" tabindex="0">Rev YoY%</abbr></span><strong id="tileRevYoy">—</strong></div>
                 <div class="tile"><span><abbr class="term-tip" data-tip="Debt Ratio = Total Liabilities / Total Assets" tabindex="0">Debt%</abbr></span><strong id="tileDebt">—</strong></div>
-                <div class="tile tile-span-2"><span><abbr class="term-tip" data-tip="Active DuPont reporting period shown in the left sidebar and tiles" tabindex="0">DuPont Period</abbr></span><strong id="tileDupontPeriod">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Current Ratio = Current Assets / Current Liabilities" tabindex="0">Curr%</abbr></span><strong id="tileCurr">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Quick Ratio = (Current Assets - Inventory - Prepayments) / Current Liabilities" tabindex="0">Quick%</abbr></span><strong id="tileQuick">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Latest Quarterly Free Cash Flow (100M TWD)" tabindex="0">FCF</abbr></span><strong id="tileFcf">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Avg High Expected ROE % (at yearly high prices)" tabindex="0">ExpROE H%</abbr></span><strong id="tileExpRoeH">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Avg Low Expected ROE % (at yearly low prices)" tabindex="0">ExpROE L%</abbr></span><strong id="tileExpRoeL">—</strong></div>
+                <div class="tile tile-span-full"><span><abbr class="term-tip" data-tip="Active DuPont reporting period shown in the left sidebar and tiles" tabindex="0">DuPont Period</abbr></span><strong id="tileDupontPeriod">—</strong></div>
               </div>
 
               <!-- Personal Watchlist & Investment Thesis -->

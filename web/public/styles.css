@@ -309,7 +309,7 @@ body {
 }
 
 .results-sidebar.expanded {
-  width: min(920px, 94vw);
+  width: min(1320px, 96vw);
   box-shadow: 12px 0 36px rgba(0, 0, 0, 0.55);
 }
 
@@ -938,16 +938,16 @@ body {
 .stock-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .stock-table th {
   text-align: left;
-  font-size: 11px;
+  font-size: 10.5px;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   color: var(--muted);
-  padding: 10px 8px;
+  padding: 8px 6px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
@@ -959,7 +959,7 @@ body {
 .th-sort-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   width: 100%;
   background: none;
   border: none;
@@ -967,7 +967,7 @@ body {
   font: inherit;
   text-transform: inherit;
   letter-spacing: inherit;
-  padding: 10px 8px;
+  padding: 8px 6px;
   cursor: pointer;
   user-select: none;
   transition: color 0.12s, background 0.12s;
@@ -1006,7 +1006,7 @@ body {
 }
 
 .stock-table td {
-  padding: 10px 8px;
+  padding: 8px 6px;
   border-bottom: 1px solid rgba(38, 51, 72, 0.55);
   white-space: nowrap;
 }
@@ -1227,8 +1227,8 @@ body {
   gap: 2px;
 }
 
-.tile-span-2 {
-  grid-column: span 2;
+.tile-span-full {
+  grid-column: 1 / -1;
 }
 
 .tile span {

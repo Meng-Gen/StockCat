@@ -1263,6 +1263,11 @@ function buildStockSummary(stock) {
   const yList = Array.isArray(stock?.dupont?.yearly) ? stock.dupont.yearly : [];
   const last4Q = qList.slice(-4);
   const lastY = yList.length ? yList[yList.length - 1] : null;
+  const liqList = Array.isArray(stock?.liquidityRatios) ? stock.liquidityRatios : [];
+  const lastLiq = liqList.length ? liqList[liqList.length - 1] : null;
+  const cfList = Array.isArray(stock?.cashFlowSeries) ? stock.cashFlowSeries : [];
+  const lastCf = cfList.length ? cfList[cfList.length - 1] : null;
+  const strat = stock?.expectedPriceRange || null;
   return {
     symbol: stock.symbol,
     name: stock.name,
@@ -1285,6 +1290,11 @@ function buildStockSummary(stock) {
     netMarginPct: stock.netMarginPct ?? null,
     roePct: stock.roePct ?? null,
     debtRatioPct: stock.debtRatioPct ?? null,
+    currentRatioPct: stock.currentRatioPct ?? lastLiq?.currentRatioPct ?? null,
+    quickRatioPct: stock.quickRatioPct ?? lastLiq?.quickRatioPct ?? null,
+    freeCashFlowBn: stock.freeCashFlowBn ?? lastCf?.freeCashFlowBn ?? null,
+    expRoeHighPct: stock.expRoeHighPct ?? strat?.avgHighExpectedRoePct ?? null,
+    expRoeLowPct: stock.expRoeLowPct ?? strat?.avgLowExpectedRoePct ?? null,
     ttmEps: stock.ttmEps ?? null,
     latestCashDividend: stock.latestCashDividend ?? null,
     dividendStreakYears: stock.dividendStreakYears ?? null,
