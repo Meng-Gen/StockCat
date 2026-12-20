@@ -74,7 +74,7 @@ const state = {
   dupontPeriod: "quarterly",
   revenueMode: "ma",
   capitalMode: "pct",
-  strategyMode: "price",
+  strategyMode: "roe",
   dailyRange: "6m",
   sidebarExpanded: false,
   sidebarPinned: false,
