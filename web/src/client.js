@@ -607,6 +607,11 @@ function formatRuleLabel(rule) {
   const name = def ? def.label : rule.field;
   const unit = def ? def.unit : "";
   const op = OP_SYMBOLS[rule.op] || rule.op;
+  if (rule.valueField) {
+    const targetDef = FILTER_METRICS[rule.valueField];
+    const targetName = targetDef ? targetDef.label : rule.valueField;
+    return `${name} ${op} ${targetName}`;
+  }
   return `${name} ${op} ${rule.value}${unit}`;
 }
 
@@ -738,8 +743,12 @@ function setFilters(f) {
 
   if (Array.isArray(extraRules) && extraRules.length) {
     for (const r of extraRules) {
-      if (FILTER_METRICS[r.field] && Number.isFinite(Number(r.value))) {
-        upsertFilterRule({ field: r.field, op: r.op || FILTER_METRICS[r.field].defaultOp, value: Number(r.value) });
+      if (!FILTER_METRICS[r.field]) continue;
+      const op = r.op || FILTER_METRICS[r.field].defaultOp;
+      if (r.valueField && FILTER_METRICS[r.valueField]) {
+        upsertFilterRule({ field: r.field, op, valueField: r.valueField });
+      } else if (Number.isFinite(Number(r.value))) {
+        upsertFilterRule({ field: r.field, op, value: Number(r.value) });
       }
     }
   } else {
@@ -836,11 +845,17 @@ function matchesRule(stock, rule) {
   if ((rule.field === "peRatio" || rule.field === "pbRatio") && (rule.op === "<=" || rule.op === "<") && num <= 0) {
     return false;
   }
-  if (rule.op === ">=") return num >= rule.value;
-  if (rule.op === "<=") return num <= rule.value;
-  if (rule.op === ">") return num > rule.value;
-  if (rule.op === "<") return num < rule.value;
-  if (rule.op === "=") return Math.abs(num - rule.value) < 0.005;
+  let target = rule.value;
+  if (rule.valueField) {
+    const targetRaw = getStockMetricValue(stock, rule.valueField);
+    if (targetRaw === null || targetRaw === undefined || Number.isNaN(Number(targetRaw))) return false;
+    target = Number(targetRaw);
+  }
+  if (rule.op === ">=") return num >= target;
+  if (rule.op === "<=") return num <= target;
+  if (rule.op === ">") return num > target;
+  if (rule.op === "<") return num < target;
+  if (rule.op === "=") return Math.abs(num - target) < 0.005;
   return true;
 }
 
@@ -3123,36 +3138,10 @@ els.resetFiltersBtn.addEventListener("click", () => {
 els.builtInPresets.addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-preset]");
   if (!btn) return;
-  const preset = btn.dataset.preset;
-  const roeFloor = state.dupontPeriod === "yearly" ? 15 : 5;
-  if (preset === "quality") {
+  if (btn.dataset.preset === "fair-value") {
     setFilters({
       market: "all",
-      rules: [
-        { field: "roe", op: ">=", value: roeFloor },
-        { field: "debtRatioPct", op: "<=", value: 50 },
-      ],
-    });
-  } else if (preset === "margin") {
-    setFilters({
-      market: "all",
-      rules: [
-        { field: "ros", op: ">=", value: 20 },
-        { field: "debtRatioPct", op: "<=", value: 50 },
-      ],
-    });
-  } else if (preset === "growth") {
-    setFilters({
-      market: "all",
-      rules: [{ field: "revenueYoyPct", op: ">=", value: 20 }],
-    });
-  } else if (preset === "value") {
-    setFilters({
-      market: "all",
-      rules: [
-        { field: "peRatio", op: "<=", value: 16 },
-        { field: "dividendYieldPct", op: ">=", value: 3.5 },
-      ],
+      rules: [{ field: "expRoeLowPct", op: ">=", valueField: "roe" }],
     });
   }
 });
