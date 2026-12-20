@@ -1133,6 +1133,12 @@ body {
   border-radius: 999px;
 }
 
+.detail-watchlist-btn.active {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(251, 191, 36, 0.12);
+}
+
 .detail-price-box {
   text-align: right;
 }
@@ -1424,36 +1430,6 @@ body {
   margin-bottom: 2px;
 }
 
-/* Thesis Form */
-.thesis-form {
-  border-top: 1px solid var(--border);
-  padding-top: 12px;
-}
-
-.thesis-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-
-.thesis-header h3 {
-  margin: 0;
-  font-size: 14px;
-}
-
-.thesis-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 8px;
-}
-
-.thesis-actions {
-  margin-top: 10px;
-  display: flex;
-  gap: 8px;
-}
-
 /* Responsive */
 @media (max-width: 1080px) {
   .detail-body {
@@ -1529,4 +1505,95 @@ body {
   .save-preset-form input {
     flex: 1;
   }
+}
+
+/* Financial Reports (PDF) panel */
+.reports-panel {
+  margin-top: 12px;
+  padding: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.reports-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.reports-header h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.reports-year-select {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.reports-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reports-status {
+  margin: 0;
+  font-size: 12px;
+}
+
+.report-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 12px;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.report-link:hover {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.report-link-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.report-period {
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.report-detail {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-meta {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }

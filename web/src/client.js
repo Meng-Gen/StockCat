@@ -173,12 +173,10 @@ const els = {
   dailyRangeToggle: document.getElementById("dailyRangeToggle"),
   detailChartCanvas: document.getElementById("detailChart"),
   chartLegendTip: document.getElementById("chartLegendTip"),
-  thesisForm: document.getElementById("thesisForm"),
-  thesisTargetPrice: document.getElementById("thesisTargetPrice"),
-  thesisNote: document.getElementById("thesisNote"),
-  saveThesisBtn: document.getElementById("saveThesisBtn"),
-  removeWatchlistBtn: document.getElementById("removeWatchlistBtn"),
   syncCurrentBtn: document.getElementById("syncCurrentBtn"),
+  detailWatchlistBtn: document.getElementById("detailWatchlistBtn"),
+  reportsYearSelect: document.getElementById("reportsYearSelect"),
+  reportsList: document.getElementById("reportsList"),
 };
 
 // ── UI Helpers ───────────────────────────────────────────────────────────────
@@ -1294,19 +1292,135 @@ function renderDetail() {
 
   renderMetricTiles(stock);
 
-  // Watchlist thesis state
-  const saved = state.watchlists.get(stock.symbol);
-  els.thesisTargetPrice.value = saved?.targetPrice ?? "";
-  els.thesisNote.value = saved?.thesis ?? "";
-  els.saveThesisBtn.textContent = saved ? "Update Watchlist Note" : "Save to Watchlist";
-  els.removeWatchlistBtn.classList.toggle("hidden", !saved);
+  // Header Watchlist button state
+  const inWatchlist = state.watchlists.has(stock.symbol);
+  if (els.detailWatchlistBtn) {
+    els.detailWatchlistBtn.classList.toggle("active", inWatchlist);
+    els.detailWatchlistBtn.textContent = inWatchlist ? "★ Watchlisted" : "☆ Add Watchlist";
+    els.detailWatchlistBtn.title = inWatchlist
+      ? "Remove this stock from your watchlist"
+      : "Add this stock to your watchlist";
+  }
 
   renderChart(stock);
+  loadFinancialReports(stock.symbol);
   if (stock._summary) {
     ensureStockDetail(stock);
   } else {
     scheduleAutoHydrate(stock);
   }
+}
+
+const reportsCache = new Map();
+let activeReportsKey = "";
+
+function getSelectedReportYear() {
+  const currentYear = new Date().getUTCFullYear();
+  if (!els.reportsYearSelect) return currentYear;
+  if (!els.reportsYearSelect.options.length) {
+    for (let y = currentYear; y >= Math.max(2013, currentYear - 7); y -= 1) {
+      const opt = document.createElement("option");
+      opt.value = String(y);
+      opt.textContent = `${y} (ROC ${y - 1911})`;
+      els.reportsYearSelect.appendChild(opt);
+    }
+    els.reportsYearSelect.value = String(currentYear);
+  }
+  return Number.parseInt(els.reportsYearSelect.value, 10) || currentYear;
+}
+
+function formatReportSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
+function renderReportsList(reports, symbol, year) {
+  if (!els.reportsList) return;
+  els.reportsList.innerHTML = "";
+  if (!Array.isArray(reports) || !reports.length) {
+    const p = document.createElement("p");
+    p.className = "muted-text reports-status";
+    p.textContent = `No PDF financial reports found for ${symbol} in ${year}.`;
+    els.reportsList.appendChild(p);
+    return;
+  }
+  for (const r of reports) {
+    const a = document.createElement("a");
+    a.className = "report-link";
+    a.href = r.downloadUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.title = `${r.filename}${r.uploadedAt ? ` · Uploaded ${r.uploadedAt}` : ""}`;
+
+    const main = document.createElement("span");
+    main.className = "report-link-main";
+
+    const period = document.createElement("span");
+    period.className = "report-period";
+    period.textContent = r.periodLabel || String(year);
+
+    const detail = document.createElement("span");
+    detail.className = "report-detail";
+    detail.textContent = r.detail || "Financial Report";
+
+    main.append(period, detail);
+
+    const meta = document.createElement("span");
+    meta.className = "report-meta";
+    const sizeText = formatReportSize(r.sizeBytes);
+    meta.textContent = sizeText ? `${sizeText} · PDF` : "PDF";
+
+    a.append(main, meta);
+    els.reportsList.appendChild(a);
+  }
+}
+
+async function loadFinancialReports(symbol, yearOverride = null) {
+  if (!els.reportsList || !symbol) return;
+  const year = yearOverride || getSelectedReportYear();
+  const key = `${symbol}:${year}`;
+  if (key === activeReportsKey && reportsCache.has(key)) return;
+  activeReportsKey = key;
+
+  if (reportsCache.has(key)) {
+    renderReportsList(reportsCache.get(key), symbol, year);
+    return;
+  }
+
+  els.reportsList.innerHTML = "";
+  const loading = document.createElement("p");
+  loading.className = "muted-text reports-status";
+  loading.textContent = `Loading ${year} PDF links...`;
+  els.reportsList.appendChild(loading);
+
+  try {
+    const resp = await fetch(`/api/stocks/${encodeURIComponent(symbol)}/reports?year=${encodeURIComponent(year)}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const json = await resp.json();
+    const list = Array.isArray(json.reports) ? json.reports : [];
+    reportsCache.set(key, list);
+    if (activeReportsKey === key) {
+      renderReportsList(list, symbol, year);
+    }
+  } catch (_err) {
+    if (activeReportsKey === key) {
+      els.reportsList.innerHTML = "";
+      const p = document.createElement("p");
+      p.className = "muted-text reports-status";
+      p.textContent = "Unable to load report links from TWSE right now.";
+      els.reportsList.appendChild(p);
+    }
+  }
+}
+
+if (els.reportsYearSelect) {
+  els.reportsYearSelect.addEventListener("change", () => {
+    if (state.selectedSymbol) {
+      activeReportsKey = "";
+      loadFinancialReports(state.selectedSymbol, getSelectedReportYear());
+    }
+  });
 }
 
 const detailInFlight = new Set();
@@ -2791,79 +2905,12 @@ async function toggleWatchlist(stock) {
   }
 }
 
-els.thesisForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
-  if (!stock) return;
-  const user = await ensureSignedIn();
-  if (!user) return;
-
-  const existing = state.watchlists.get(stock.symbol);
-  const rawTarget = els.thesisTargetPrice.value.trim();
-  const targetPrice = rawTarget ? Number(rawTarget) : null;
-  const thesis = els.thesisNote.value.trim().slice(0, 500);
-  const now = new Date().toISOString();
-
-  const payload = {
-    ownerId: user.uid,
-    symbol: stock.symbol,
-    stockName: stock.name || stock.symbol,
-    thesis,
-    createdAt: existing?.createdAt || now,
-    updatedAt: now,
-  };
-  if (targetPrice !== null && Number.isFinite(targetPrice) && targetPrice > 0) {
-    payload.targetPrice = targetPrice;
-  }
-
-  if (isLocalSqliteMode()) {
-    try {
-      const resp = await fetch(`/api/local/watchlists/${encodeURIComponent(stock.symbol)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      await loadLocalUserData();
-      showBanner(`Saved watchlist note for ${stock.symbol} ${stock.name}.`);
-    } catch (err) {
-      showBanner(`Failed to save watchlist note: ${err?.message || err}`, "error");
-    }
-    return;
-  }
-
-  const docId = watchlistDocId(user.uid, stock.symbol);
-  try {
-    await setDoc(doc(db, "watchlists", docId), payload);
-    showBanner(`Saved watchlist note for ${stock.symbol} ${stock.name}.`);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `watchlists/${docId}`);
-  }
-});
-
-els.removeWatchlistBtn.addEventListener("click", async () => {
-  const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
-  if (!stock || !state.user) return;
-  if (isLocalSqliteMode()) {
-    try {
-      const resp = await fetch(`/api/local/watchlists/${encodeURIComponent(stock.symbol)}`, { method: "DELETE" });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      await loadLocalUserData();
-      showBanner(`Removed ${stock.symbol} from your watchlist.`);
-    } catch (err) {
-      showBanner(`Failed to remove watchlist item: ${err?.message || err}`, "error");
-    }
-    return;
-  }
-
-  const docId = watchlistDocId(state.user.uid, stock.symbol);
-  try {
-    await deleteDoc(doc(db, "watchlists", docId));
-    showBanner(`Removed ${stock.symbol} from your watchlist.`);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `watchlists/${docId}`);
-  }
-});
+if (els.detailWatchlistBtn) {
+  els.detailWatchlistBtn.addEventListener("click", () => {
+    const stock = state.stocks.find((s) => s.symbol === state.selectedSymbol);
+    if (stock) toggleWatchlist(stock);
+  });
+}
 
 // ── Screener Presets CRUD (Local SQLite REST or Firestore Web SDK) ───────────
 function renderUserPresets() {

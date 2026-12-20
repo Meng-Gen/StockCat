@@ -1590,6 +1590,185 @@ app.get("/api/stocks/:symbol", async (req, res) => {
   }
 });
 
+// ── TWSE MOPS Financial Report PDF Links (doc.twse.com.tw t57sb01) ───────────
+
+const TWSE_REPORTS_TTL_MS = 60 * 60 * 1000;
+const twseReportsCache = new Map();
+const big5Decoder = new TextDecoder("big5");
+
+function parseTwseReportRows(html, symbol, year) {
+  const reports = [];
+  const rowMatches = html.match(/<tr[\s\S]*?<\/tr>/gi) || [];
+  for (const rowHtml of rowMatches) {
+    const fileMatch = rowHtml.match(/readfile2\("([A-Z])"\s*,\s*"([^"]+)"\s*,\s*"([^"]+\.pdf)"\)/i);
+    if (!fileMatch) continue;
+    const [, kind, , filename] = fileMatch;
+    if (!/^[A-Za-z0-9_.-]+\.pdf$/i.test(filename)) continue;
+
+    const cells = [];
+    const tdRegex = /<td[^>]*>([\s\S]*?)<\/td>/gi;
+    let m;
+    while ((m = tdRegex.exec(rowHtml)) !== null) {
+      cells.push(m[1].replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ").trim());
+    }
+
+    const rawPeriod = cells[1] || "";
+    const rawDetail = cells[5] || "";
+    const rawSize = (cells[8] || "").replace(/,/g, "");
+    const uploadedAt = cells[9] || "";
+
+    let quarter = 0;
+    let periodLabel = rawPeriod;
+    if (/第一季/.test(rawPeriod)) {
+      quarter = 1;
+      periodLabel = `${year} Q1`;
+    } else if (/第二季/.test(rawPeriod)) {
+      quarter = 2;
+      periodLabel = `${year} Q2`;
+    } else if (/第三季/.test(rawPeriod)) {
+      quarter = 3;
+      periodLabel = `${year} Q3`;
+    } else if (/第四季/.test(rawPeriod)) {
+      quarter = 4;
+      periodLabel = `${year} Q4`;
+    } else if (/年度/.test(rawPeriod)) {
+      quarter = 5;
+      periodLabel = `${year} Annual`;
+    }
+
+    let detail = rawDetail;
+    const codeMatch = filename.match(/_([A-Z0-9]+)\.pdf$/i);
+    const code = codeMatch ? codeMatch[1].toUpperCase() : "";
+    if (code === "AI1") detail = "IFRS Consolidated";
+    else if (code === "AIA") detail = "IFRS Consolidated (EN)";
+    else if (code === "AI3") detail = "IFRS Individual";
+    else if (code === "AIC") detail = "IFRS Individual (EN)";
+    else if (code === "AI2") detail = "IFRS Parent-Only";
+    else if (code === "AIB") detail = "IFRS Parent-Only (EN)";
+    else if (/合併財報/.test(rawDetail)) detail = /英文/.test(rawDetail) ? "IFRS Consolidated (EN)" : "IFRS Consolidated";
+    else if (/個體財報/.test(rawDetail)) detail = /英文/.test(rawDetail) ? "IFRS Individual (EN)" : "IFRS Individual";
+    else if (/個別財報/.test(rawDetail)) detail = /英文/.test(rawDetail) ? "IFRS Standalone (EN)" : "IFRS Standalone";
+    else if (!detail) detail = "Financial Report";
+
+    const isEnglish = /\(EN\)|英文/i.test(detail) || /^AI[ABC]$/i.test(code);
+    const isIndividual = /^AI[23BC]$/i.test(code) || /個體|個別|Individual|Parent-Only|Standalone/i.test(detail);
+    if (isEnglish || isIndividual) continue;
+
+    const sizeBytes = Number.parseInt(rawSize, 10);
+
+    reports.push({
+      filename,
+      kind,
+      code,
+      quarter,
+      periodLabel,
+      detail,
+      isEnglish,
+      sizeBytes: Number.isFinite(sizeBytes) ? sizeBytes : null,
+      uploadedAt,
+      downloadUrl: `/api/stocks/${encodeURIComponent(symbol)}/reports/pdf?filename=${encodeURIComponent(filename)}`,
+    });
+  }
+
+  // Sort newest quarter first
+  reports.sort((a, b) => {
+    if (b.quarter !== a.quarter) return b.quarter - a.quarter;
+    return String(a.filename).localeCompare(String(b.filename));
+  });
+  return reports;
+}
+
+app.get("/api/stocks/:symbol/reports", async (req, res) => {
+  try {
+    const cleanSymbol = String(req.params.symbol || "").trim().toUpperCase();
+    if (!/^[A-Za-z0-9]{4,10}$/.test(cleanSymbol)) {
+      return res.status(400).json({ error: "Invalid stock symbol." });
+    }
+    const currentYear = new Date().getUTCFullYear();
+    const rawYear = Number.parseInt(String(req.query.year || currentYear), 10);
+    const year = Number.isFinite(rawYear) && rawYear >= 2013 && rawYear <= currentYear ? rawYear : currentYear;
+    const rocYear = year - 1911;
+
+    const cacheKey = `${cleanSymbol}:${year}`;
+    const cached = twseReportsCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < TWSE_REPORTS_TTL_MS) {
+      return res.json({ symbol: cleanSymbol, year, rocYear, reports: cached.reports });
+    }
+
+    const url = `https://doc.twse.com.tw/server-java/t57sb01?step=1&colorchg=1&co_id=${encodeURIComponent(cleanSymbol)}&year=${rocYear}&mtype=A`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    let html = "";
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: { "User-Agent": "Mozilla/5.0" },
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} from doc.twse.com.tw`);
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      html = big5Decoder.decode(buf);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const reports = parseTwseReportRows(html, cleanSymbol, year);
+    twseReportsCache.set(cacheKey, { reports, fetchedAt: Date.now() });
+    return res.json({ symbol: cleanSymbol, year, rocYear, reports });
+  } catch (err) {
+    console.error("GET /api/stocks/:symbol/reports failed:", err);
+    return res.status(502).json({ error: "Failed to fetch financial report list from TWSE." });
+  }
+});
+
+app.get("/api/stocks/:symbol/reports/pdf", async (req, res) => {
+  try {
+    const cleanSymbol = String(req.params.symbol || "").trim().toUpperCase();
+    const filename = String(req.query.filename || "").trim();
+    if (!/^[A-Za-z0-9]{4,10}$/.test(cleanSymbol)) {
+      return res.status(400).send("Invalid stock symbol.");
+    }
+    if (!/^[A-Za-z0-9_.-]+\.pdf$/i.test(filename)) {
+      return res.status(400).send("Invalid report filename.");
+    }
+
+    const body = new URLSearchParams({
+      step: "9",
+      colorchg: "1",
+      kind: "A",
+      co_id: cleanSymbol,
+      filename,
+    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    let html = "";
+    try {
+      const resp = await fetch("https://doc.twse.com.tw/server-java/t57sb01", {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "Mozilla/5.0",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body,
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} from doc.twse.com.tw`);
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      html = big5Decoder.decode(buf);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const match = html.match(/href=['"](\/pdf\/[A-Za-z0-9_.-]+\.pdf)['"]/i);
+    if (!match) {
+      return res.status(404).send("PDF link not available on TWSE for this file.");
+    }
+    return res.redirect(302, `https://doc.twse.com.tw${match[1]}`);
+  } catch (err) {
+    console.error("GET /api/stocks/:symbol/reports/pdf failed:", err);
+    return res.status(502).send("Failed to resolve PDF link from TWSE.");
+  }
+});
+
 // Idempotent, rate-limited on-demand live fundamentals hydration for tracked universe stocks
 const hydrateInFlight = new Map();
 const hydrateTimestamps = [];

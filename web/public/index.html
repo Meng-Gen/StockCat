@@ -220,6 +220,7 @@
                 <span id="detailName" class="detail-name">—</span>
                 <span id="detailMeta" class="badge">—</span>
                 <button id="syncCurrentBtn" type="button" class="btn btn-secondary btn-sm detail-sync-btn" title="Sync latest live daily price, valuation, DuPont &amp; financials for this stock">↻ Sync</button>
+                <button id="detailWatchlistBtn" type="button" class="btn btn-secondary btn-sm detail-sync-btn detail-watchlist-btn" title="Add or remove this stock from your watchlist">☆ Add Watchlist</button>
               </div>
               <p id="detailTradeDate" class="muted-text">—</p>
             </div>
@@ -313,26 +314,16 @@
                 <div class="tile tile-span-full"><span><abbr class="term-tip" data-tip="Active DuPont reporting period shown in the left sidebar and tiles" tabindex="0">DuPont Period</abbr></span><strong id="tileDupontPeriod">—</strong></div>
               </div>
 
-              <!-- Personal Watchlist & Investment Thesis -->
-              <form id="thesisForm" class="thesis-form">
-                <div class="thesis-header">
-                  <h3>Watchlist &amp; Investment Thesis</h3>
-                  <button id="removeWatchlistBtn" type="button" class="btn btn-danger btn-sm hidden">Remove</button>
+              <!-- Direct TWSE MOPS Financial Report PDF Links -->
+              <section id="reportsSection" class="reports-panel" aria-label="Financial Reports PDF">
+                <div class="reports-header">
+                  <h3>Financial Reports (PDF)</h3>
+                  <select id="reportsYearSelect" class="reports-year-select" aria-label="Report year"></select>
                 </div>
-                <div class="thesis-grid">
-                  <label class="field">
-                    <span>Target Price (TWD)</span>
-                    <input id="thesisTargetPrice" type="number" step="0.5" min="0" placeholder="Optional target buy price" />
-                  </label>
-                  <label class="field field-full">
-                    <span>Investment Note (max 500 chars)</span>
-                    <textarea id="thesisNote" rows="2" maxlength="500" placeholder="Key moat, valuation thesis, catalysts, or risk factors..."></textarea>
-                  </label>
+                <div id="reportsList" class="reports-list">
+                  <p class="muted-text reports-status">Select a stock to load report links.</p>
                 </div>
-                <div class="thesis-actions">
-                  <button id="saveThesisBtn" type="submit" class="btn btn-primary">Save to Watchlist</button>
-                </div>
-              </form>
+              </section>
             </div>
           </div>
         </div>
