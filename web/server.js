@@ -1678,6 +1678,35 @@ function parseTwseReportRows(html, symbol, year) {
   return reports;
 }
 
+async function fetchTwseReportsForYear(cleanSymbol, year) {
+  const rocYear = year - 1911;
+  const cacheKey = `${cleanSymbol}:${year}`;
+  const cached = twseReportsCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < TWSE_REPORTS_TTL_MS) {
+    return cached.reports;
+  }
+
+  const url = `https://doc.twse.com.tw/server-java/t57sb01?step=1&colorchg=1&co_id=${encodeURIComponent(cleanSymbol)}&year=${rocYear}&mtype=A`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  let html = "";
+  try {
+    const resp = await fetch(url, {
+      signal: controller.signal,
+      headers: { "User-Agent": "Mozilla/5.0" },
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} from doc.twse.com.tw`);
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    html = big5Decoder.decode(buf);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const reports = parseTwseReportRows(html, cleanSymbol, year).map((r) => ({ ...r, year }));
+  twseReportsCache.set(cacheKey, { reports, fetchedAt: Date.now() });
+  return reports;
+}
+
 app.get("/api/stocks/:symbol/reports", async (req, res) => {
   try {
     const cleanSymbol = String(req.params.symbol || "").trim().toUpperCase();
@@ -1685,34 +1714,36 @@ app.get("/api/stocks/:symbol/reports", async (req, res) => {
       return res.status(400).json({ error: "Invalid stock symbol." });
     }
     const currentYear = new Date().getUTCFullYear();
+
+    if (req.query.years !== undefined) {
+      const rawYears = Number.parseInt(String(req.query.years), 10);
+      const numYears = Number.isFinite(rawYears) ? Math.max(1, Math.min(10, rawYears)) : 5;
+      const yearList = [];
+      for (let i = 0; i < numYears; i += 1) {
+        const y = currentYear - i;
+        if (y >= 2013) yearList.push(y);
+      }
+      const settled = await Promise.allSettled(
+        yearList.map((y) => fetchTwseReportsForYear(cleanSymbol, y)),
+      );
+      const allReports = [];
+      for (const r of settled) {
+        if (r.status === "fulfilled" && Array.isArray(r.value)) {
+          allReports.push(...r.value);
+        }
+      }
+      allReports.sort((a, b) => {
+        if (b.year !== a.year) return b.year - a.year;
+        if (b.quarter !== a.quarter) return b.quarter - a.quarter;
+        return String(a.filename).localeCompare(String(b.filename));
+      });
+      return res.json({ symbol: cleanSymbol, years: yearList, reports: allReports });
+    }
+
     const rawYear = Number.parseInt(String(req.query.year || currentYear), 10);
     const year = Number.isFinite(rawYear) && rawYear >= 2013 && rawYear <= currentYear ? rawYear : currentYear;
     const rocYear = year - 1911;
-
-    const cacheKey = `${cleanSymbol}:${year}`;
-    const cached = twseReportsCache.get(cacheKey);
-    if (cached && Date.now() - cached.fetchedAt < TWSE_REPORTS_TTL_MS) {
-      return res.json({ symbol: cleanSymbol, year, rocYear, reports: cached.reports });
-    }
-
-    const url = `https://doc.twse.com.tw/server-java/t57sb01?step=1&colorchg=1&co_id=${encodeURIComponent(cleanSymbol)}&year=${rocYear}&mtype=A`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    let html = "";
-    try {
-      const resp = await fetch(url, {
-        signal: controller.signal,
-        headers: { "User-Agent": "Mozilla/5.0" },
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status} from doc.twse.com.tw`);
-      const buf = new Uint8Array(await resp.arrayBuffer());
-      html = big5Decoder.decode(buf);
-    } finally {
-      clearTimeout(timer);
-    }
-
-    const reports = parseTwseReportRows(html, cleanSymbol, year);
-    twseReportsCache.set(cacheKey, { reports, fetchedAt: Date.now() });
+    const reports = await fetchTwseReportsForYear(cleanSymbol, year);
     return res.json({ symbol: cleanSymbol, year, rocYear, reports });
   } catch (err) {
     console.error("GET /api/stocks/:symbol/reports failed:", err);

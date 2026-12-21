@@ -175,7 +175,6 @@ const els = {
   chartLegendTip: document.getElementById("chartLegendTip"),
   syncCurrentBtn: document.getElementById("syncCurrentBtn"),
   detailWatchlistBtn: document.getElementById("detailWatchlistBtn"),
-  reportsYearSelect: document.getElementById("reportsYearSelect"),
   reportsList: document.getElementById("reportsList"),
 };
 
@@ -1314,94 +1313,94 @@ function renderDetail() {
 const reportsCache = new Map();
 let activeReportsKey = "";
 
-function getSelectedReportYear() {
-  const currentYear = new Date().getUTCFullYear();
-  if (!els.reportsYearSelect) return currentYear;
-  if (!els.reportsYearSelect.options.length) {
-    for (let y = currentYear; y >= Math.max(2013, currentYear - 7); y -= 1) {
-      const opt = document.createElement("option");
-      opt.value = String(y);
-      opt.textContent = `${y} (ROC ${y - 1911})`;
-      els.reportsYearSelect.appendChild(opt);
-    }
-    els.reportsYearSelect.value = String(currentYear);
-  }
-  return Number.parseInt(els.reportsYearSelect.value, 10) || currentYear;
-}
-
 function formatReportSize(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return "";
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${Math.round(bytes / 1024)} KB`;
 }
 
-function renderReportsList(reports, symbol, year) {
+function renderReportsList(reports, symbol) {
   if (!els.reportsList) return;
   els.reportsList.innerHTML = "";
   if (!Array.isArray(reports) || !reports.length) {
     const p = document.createElement("p");
     p.className = "muted-text reports-status";
-    p.textContent = `No PDF financial reports found for ${symbol} in ${year}.`;
+    p.textContent = `No PDF financial reports found for ${symbol}.`;
     els.reportsList.appendChild(p);
     return;
   }
+
+  const byYear = new Map();
   for (const r of reports) {
-    const a = document.createElement("a");
-    a.className = "report-link";
-    a.href = r.downloadUrl;
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    a.title = `${r.filename}${r.uploadedAt ? ` · Uploaded ${r.uploadedAt}` : ""}`;
+    const yr = r.year || String(r.periodLabel || "").slice(0, 4) || "Other";
+    if (!byYear.has(yr)) byYear.set(yr, []);
+    byYear.get(yr).push(r);
+  }
 
-    const main = document.createElement("span");
-    main.className = "report-link-main";
+  const sortedYears = [...byYear.keys()].sort((a, b) => Number(b) - Number(a));
+  for (const yr of sortedYears) {
+    const row = document.createElement("div");
+    row.className = "report-year-row";
 
-    const period = document.createElement("span");
-    period.className = "report-period";
-    period.textContent = r.periodLabel || String(year);
+    const label = document.createElement("span");
+    label.className = "report-year-label";
+    label.textContent = String(yr);
+    row.appendChild(label);
 
-    const detail = document.createElement("span");
-    detail.className = "report-detail";
-    detail.textContent = r.detail || "Financial Report";
+    const linksWrap = document.createElement("div");
+    linksWrap.className = "report-q-links";
 
-    main.append(period, detail);
+    const items = byYear.get(yr).sort((a, b) => (a.quarter || 0) - (b.quarter || 0));
+    for (const r of items) {
+      const a = document.createElement("a");
+      a.className = "report-q-pill";
+      a.href = r.downloadUrl;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      const sizeText = formatReportSize(r.sizeBytes);
+      const qLabel = r.quarter >= 1 && r.quarter <= 4
+        ? `Q${r.quarter}`
+        : (r.quarter === 5 ? "Annual" : (r.periodLabel || "PDF"));
+      a.textContent = qLabel;
+      a.title = [
+        `${r.periodLabel || `${yr} ${qLabel}`} · ${r.detail || "IFRS Consolidated"}`,
+        sizeText,
+        r.uploadedAt ? `Uploaded ${r.uploadedAt}` : "",
+        r.filename,
+      ].filter(Boolean).join(" · ");
+      linksWrap.appendChild(a);
+    }
 
-    const meta = document.createElement("span");
-    meta.className = "report-meta";
-    const sizeText = formatReportSize(r.sizeBytes);
-    meta.textContent = sizeText ? `${sizeText} · PDF` : "PDF";
-
-    a.append(main, meta);
-    els.reportsList.appendChild(a);
+    row.appendChild(linksWrap);
+    els.reportsList.appendChild(row);
   }
 }
 
-async function loadFinancialReports(symbol, yearOverride = null) {
+async function loadFinancialReports(symbol) {
   if (!els.reportsList || !symbol) return;
-  const year = yearOverride || getSelectedReportYear();
-  const key = `${symbol}:${year}`;
+  const key = `${symbol}:5y`;
   if (key === activeReportsKey && reportsCache.has(key)) return;
   activeReportsKey = key;
 
   if (reportsCache.has(key)) {
-    renderReportsList(reportsCache.get(key), symbol, year);
+    renderReportsList(reportsCache.get(key), symbol);
     return;
   }
 
   els.reportsList.innerHTML = "";
   const loading = document.createElement("p");
   loading.className = "muted-text reports-status";
-  loading.textContent = `Loading ${year} PDF links...`;
+  loading.textContent = "Loading latest 5 years of PDF links...";
   els.reportsList.appendChild(loading);
 
   try {
-    const resp = await fetch(`/api/stocks/${encodeURIComponent(symbol)}/reports?year=${encodeURIComponent(year)}`);
+    const resp = await fetch(`/api/stocks/${encodeURIComponent(symbol)}/reports?years=5`);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const json = await resp.json();
     const list = Array.isArray(json.reports) ? json.reports : [];
     reportsCache.set(key, list);
     if (activeReportsKey === key) {
-      renderReportsList(list, symbol, year);
+      renderReportsList(list, symbol);
     }
   } catch (_err) {
     if (activeReportsKey === key) {
@@ -1412,15 +1411,6 @@ async function loadFinancialReports(symbol, yearOverride = null) {
       els.reportsList.appendChild(p);
     }
   }
-}
-
-if (els.reportsYearSelect) {
-  els.reportsYearSelect.addEventListener("change", () => {
-    if (state.selectedSymbol) {
-      activeReportsKey = "";
-      loadFinancialReports(state.selectedSymbol, getSelectedReportYear());
-    }
-  });
 }
 
 const detailInFlight = new Set();
