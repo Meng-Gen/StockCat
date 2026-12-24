@@ -1553,6 +1553,7 @@ app.get("/api/stocks", async (_req, res) => {
       mergedBySym.set(sym, cat);
     }
     for (const s of stored) {
+      if (!COMMON_STOCK_SYMBOL_RE.test(String(s?.symbol || "").trim())) continue;
       mergedBySym.set(s.symbol, mergeStoredWithCatalog(s, catalog.get(s.symbol)));
     }
 

@@ -628,12 +628,12 @@ export async function importFromPythonSqlite({
     let withFundamentals = 0;
 
     for (const sym of [...activeSymbols].sort()) {
-      if (!/^[A-Za-z0-9]{4,10}$/.test(sym)) continue;
+      // Exclude ETFs (e.g. 0050, 00679B), ETNs, and warrants (5-6 chars)
+      if (!/^[1-9][0-9]{3}$/.test(sym)) continue;
       const existing = existingBySym.get(sym) || null;
       const prof = profiles.get(sym);
 
-      // Filter out non-common-stock symbols (e.g. warrants/ETFs) unless already tracked or has financials
-      if (prof?.cfiCode && prof.cfiCode !== "ESVUFR" && !existing && !isBySym.has(sym) && !bsBySym.has(sym)) {
+      if (prof?.cfiCode && prof.cfiCode !== "ESVUFR") {
         continue;
       }
 
