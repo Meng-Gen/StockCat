@@ -3385,12 +3385,16 @@ async function initApp() {
   setSidebarExpanded(false);
 
   // Start loading stocks in parallel with /api/config to eliminate boot waterfall
+  const schedulePartialStocksRefresh = (attempt = 0) => {
+    if (attempt >= 3 || state.stocks.length === 0 || state.stocks.length >= 1500) return;
+    setTimeout(async () => {
+      if (state.stocks.length >= 1500) return;
+      await loadStocks();
+      schedulePartialStocksRefresh(attempt + 1);
+    }, 10000);
+  };
   const stocksPromise = loadStocks().then(() => {
-    if (state.stocks.length > 0 && state.stocks.length < 500) {
-      setTimeout(() => {
-        if (state.stocks.length < 500) loadStocks();
-      }, 12000);
-    }
+    schedulePartialStocksRefresh(0);
   });
 
   try {

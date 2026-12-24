@@ -1267,8 +1267,54 @@ async function fetchWholeMarketCatalogFromOpenApi() {
   return map;
 }
 
+function mergeCatalogEntry(prev, fresh) {
+  if (!prev) return fresh;
+  if (!fresh) return prev;
+  const hasFreshPrice = fresh.closePrice !== null && fresh.closePrice !== undefined;
+  return {
+    ...prev,
+    ...fresh,
+    name: fresh.name && fresh.name !== fresh.symbol ? fresh.name : (prev.name || fresh.name),
+    market: fresh.market || prev.market,
+    industry: fresh.industry || prev.industry,
+    latestTradeDate: hasFreshPrice
+      ? (fresh.latestTradeDate || prev.latestTradeDate)
+      : (prev.latestTradeDate || fresh.latestTradeDate),
+    closePrice: hasFreshPrice ? fresh.closePrice : prev.closePrice,
+    spread: hasFreshPrice ? fresh.spread : prev.spread,
+    peRatio: fresh.peRatio ?? prev.peRatio,
+    pbRatio: fresh.pbRatio ?? prev.pbRatio,
+    dividendYieldPct: fresh.dividendYieldPct ?? prev.dividendYieldPct,
+    revenueYoyPct: fresh.revenueYoyPct ?? prev.revenueYoyPct,
+    revenueMomPct: fresh.revenueMomPct ?? prev.revenueMomPct,
+    updatedAt: fresh.updatedAt || prev.updatedAt,
+  };
+}
+
+const PARTIAL_CATALOG_TTL_MS = 15 * 1000;
+const PARTIAL_RETRY_DELAY_MS = 10 * 1000;
+const MAX_PARTIAL_RETRIES = 3;
+let partialCatalogRetryTimer = null;
+let partialCatalogRetryCount = 0;
+
+function schedulePartialCatalogRetry() {
+  if (partialCatalogRetryTimer || partialCatalogRetryCount >= MAX_PARTIAL_RETRIES) return;
+  partialCatalogRetryCount += 1;
+  partialCatalogRetryTimer = setTimeout(() => {
+    partialCatalogRetryTimer = null;
+    if (marketCatalogCache.map.size >= 1500) {
+      partialCatalogRetryCount = 0;
+      return;
+    }
+    getWholeMarketCatalog({ force: true }).catch(() => {});
+  }, PARTIAL_RETRY_DELAY_MS);
+  if (typeof partialCatalogRetryTimer.unref === "function") {
+    partialCatalogRetryTimer.unref();
+  }
+}
+
 async function getWholeMarketCatalog({ force = false } = {}) {
-  const effectiveTtl = marketCatalogCache.map.size >= 1500 ? CATALOG_TTL_MS : 2 * 60 * 1000;
+  const effectiveTtl = marketCatalogCache.map.size >= 1500 ? CATALOG_TTL_MS : PARTIAL_CATALOG_TTL_MS;
   const fresh =
     !force &&
     marketCatalogCache.map.size > 0 &&
@@ -1279,14 +1325,30 @@ async function getWholeMarketCatalog({ force = false } = {}) {
     marketCatalogCache.inFlight = fetchWholeMarketCatalogFromOpenApi()
       .then((map) => {
         if (map.size > 0) {
-          marketCatalogCache.map = map;
+          const merged = new Map(marketCatalogCache.map);
+          for (const [sym, entry] of map.entries()) {
+            merged.set(sym, mergeCatalogEntry(merged.get(sym), entry));
+          }
+          marketCatalogCache.map = merged;
           marketCatalogCache.fetchedAt = Date.now();
           invalidateStocksPayloadCache();
+        }
+        if (marketCatalogCache.map.size >= 1500) {
+          partialCatalogRetryCount = 0;
+          if (partialCatalogRetryTimer) {
+            clearTimeout(partialCatalogRetryTimer);
+            partialCatalogRetryTimer = null;
+          }
+        } else {
+          schedulePartialCatalogRetry();
         }
         return marketCatalogCache.map;
       })
       .catch((err) => {
         console.warn("Whole-market OpenAPI catalog refresh failed:", err?.message || err);
+        if (marketCatalogCache.map.size < 1500) {
+          schedulePartialCatalogRetry();
+        }
         return marketCatalogCache.map;
       })
       .finally(() => {
