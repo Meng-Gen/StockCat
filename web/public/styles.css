@@ -17,12 +17,6 @@ body.palette-tw {
   --down: #34d399;
 }
 
-/* US market alternative: Green = Up, Red = Down */
-body.palette-us {
-  --up: #34d399;
-  --down: #f87171;
-}
-
 * {
   box-sizing: border-box;
 }

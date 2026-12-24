@@ -89,7 +89,6 @@ const state = {
   watchlists: new Map(), // symbol -> { id, ...data }
   presets: [], // [{ id, ...data }]
   chartInstance: null,
-  twColors: true,
 };
 
 let unsubWatchlist = null;
@@ -110,7 +109,6 @@ const els = {
   sidebarCountBadge: document.getElementById("sidebarCountBadge"),
   searchInput: document.getElementById("searchInput"),
   refreshMarketBtn: document.getElementById("refreshMarketBtn"),
-  colorToggleBtn: document.getElementById("colorToggleBtn"),
   authArea: document.getElementById("authArea"),
   kpiCount: document.getElementById("kpiCount"),
   kpiWatchlist: document.getElementById("kpiWatchlist"),
@@ -2498,7 +2496,7 @@ function renderChart(stock) {
     }
 
     state.chartInstance = new Chart(ctx, {
-      type: "line",
+      type: "bar",
       data: {
         labels: series.map((d) => d.date),
         datasets: [
@@ -2506,48 +2504,41 @@ function renderChart(stock) {
             label: "Inventory Index (%)",
             data: series.map((d) => d.inventoryIndex),
             borderColor: "#fbbf24",
-            backgroundColor: "#fbbf24",
-            tension: 0,
-            pointRadius: 5.5,
-            pointHoverRadius: 7.5,
+            backgroundColor: "rgba(251, 191, 36, 0.8)",
+            borderWidth: 1,
+            borderRadius: 3,
           },
           {
             label: "Receivable Index (%)",
             data: series.map((d) => d.receivableIndex),
             borderColor: "#f472b6",
-            backgroundColor: "#f472b6",
-            tension: 0,
-            pointRadius: 5.5,
-            pointHoverRadius: 7.5,
+            backgroundColor: "rgba(244, 114, 182, 0.8)",
+            borderWidth: 1,
+            borderRadius: 3,
           },
           {
             label: "Gross Profit Index (%)",
             data: series.map((d) => d.grossProfitIndex),
             borderColor: "#38bdf8",
-            backgroundColor: "#38bdf8",
-            tension: 0,
-            pointRadius: 5.5,
-            pointHoverRadius: 7.5,
+            backgroundColor: "rgba(56, 189, 248, 0.8)",
+            borderWidth: 1,
+            borderRadius: 3,
           },
           {
             label: "SGA Index (%)",
             data: series.map((d) => d.sgaIndex),
             borderColor: "#a78bfa",
-            backgroundColor: "#a78bfa",
-            borderDash: [5, 3],
-            tension: 0,
-            pointRadius: 5.5,
-            pointHoverRadius: 7.5,
+            backgroundColor: "rgba(167, 139, 250, 0.8)",
+            borderWidth: 1,
+            borderRadius: 3,
           },
           {
             label: "Payable Index (%)",
             data: series.map((d) => d.payableIndex),
             borderColor: "#34d399",
-            backgroundColor: "#34d399",
-            borderDash: [3, 3],
-            tension: 0,
-            pointRadius: 5.5,
-            pointHoverRadius: 7.5,
+            backgroundColor: "rgba(52, 211, 153, 0.8)",
+            borderWidth: 1,
+            borderRadius: 3,
           },
         ],
       },
@@ -3360,13 +3351,6 @@ els.searchInput.addEventListener("input", () => {
   if (els.searchInput.value.trim() && !state.sidebarExpanded) {
     setSidebarExpanded(true);
   }
-});
-
-els.colorToggleBtn.addEventListener("click", () => {
-  state.twColors = !state.twColors;
-  document.body.classList.toggle("palette-tw", state.twColors);
-  document.body.classList.toggle("palette-us", !state.twColors);
-  els.colorToggleBtn.textContent = state.twColors ? "TW Colors" : "US Colors";
 });
 
 els.detailChartCanvas.addEventListener("mouseleave", hideLegendTip);
