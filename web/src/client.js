@@ -597,7 +597,19 @@ for (const [field, def] of Object.entries(FILTER_METRICS)) {
 
 const OP_SYMBOLS = { ">=": "≥", "<=": "≤", ">": ">", "<": "<", "=": "=" };
 
+const TW50_SYMBOLS = [
+  "1216", "1301", "1303", "2059", "2301", "2303", "2308", "2317", "2327", "2330",
+  "2344", "2345", "2357", "2360", "2368", "2382", "2383", "2395", "2408", "2412",
+  "2454", "2603", "2880", "2881", "2882", "2883", "2884", "2885", "2886", "2887",
+  "2890", "2891", "2892", "3008", "3017", "3037", "3045", "3231", "3443", "3653",
+  "3665", "3711", "4904", "4958", "5880", "6446", "6505", "6669", "7769", "8046",
+];
+const TW50_SET = new Set(TW50_SYMBOLS);
+
 function formatRuleLabel(rule) {
+  if (rule.field === "symbolSet") {
+    return rule.label || `${rule.values?.length || 0} stocks`;
+  }
   const def = FILTER_METRICS[rule.field];
   const name = def ? def.label : rule.field;
   const unit = def ? def.unit : "";
@@ -738,6 +750,10 @@ function setFilters(f) {
 
   if (Array.isArray(extraRules) && extraRules.length) {
     for (const r of extraRules) {
+      if (r.field === "symbolSet" && Array.isArray(r.values)) {
+        upsertFilterRule({ field: "symbolSet", op: "in", values: r.values, label: r.label });
+        continue;
+      }
       if (!FILTER_METRICS[r.field]) continue;
       const op = r.op || FILTER_METRICS[r.field].defaultOp;
       if (r.valueField && FILTER_METRICS[r.valueField]) {
@@ -834,6 +850,10 @@ function getStockMetricValue(stock, field) {
 }
 
 function matchesRule(stock, rule) {
+  if (rule.field === "symbolSet") {
+    if (rule.label === "0050 (50)") return TW50_SET.has(stock.symbol);
+    return Array.isArray(rule.values) && rule.values.includes(stock.symbol);
+  }
   const val = getStockMetricValue(stock, rule.field);
   if (val === null || val === undefined || Number.isNaN(Number(val))) return false;
   const num = Number(val);
@@ -3166,7 +3186,12 @@ els.resetFiltersBtn.addEventListener("click", () => {
 els.builtInPresets.addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-preset]");
   if (!btn) return;
-  if (btn.dataset.preset === "fair-value") {
+  if (btn.dataset.preset === "tw50") {
+    setFilters({
+      market: "all",
+      rules: [{ field: "symbolSet", values: TW50_SYMBOLS, label: "0050 (50)" }],
+    });
+  } else if (btn.dataset.preset === "fair-value") {
     setFilters({
       market: "all",
       rules: [{ field: "expRoeLowPct", op: ">=", valueField: "roe" }],
