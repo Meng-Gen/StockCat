@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { initializeApp as initializeAdminApp, getApps as getAdminApps } from "firebase-admin/app";
@@ -131,7 +132,75 @@ if (USE_SQLITE) {
 
 const app = express();
 app.use(express.json({ limit: "256kb" }));
-app.use(express.static(path.join(__dirname, "public")));
+
+// Pre-serialized + gzipped /api/stocks payload cache
+let stocksPayloadCache = { raw: null, gz: null, version: 0 };
+let stocksCacheVersion = 1;
+function invalidateStocksPayloadCache() {
+  stocksCacheVersion += 1;
+  stocksPayloadCache.raw = null;
+  stocksPayloadCache.gz = null;
+}
+
+for (const method of ["setStock", "setStocksBatch", "mergeStocksBatch"]) {
+  if (typeof stockStore[method] === "function") {
+    const orig = stockStore[method].bind(stockStore);
+    stockStore[method] = async (...args) => {
+      const result = await orig(...args);
+      invalidateStocksPayloadCache();
+      return result;
+    };
+  }
+}
+
+// Pre-compressed static asset cache (zero external dependencies)
+const publicDir = path.join(__dirname, "public");
+const staticGzipCache = new Map();
+const GZIP_EXTS = new Set([".html", ".css", ".js", ".json", ".svg", ".webmanifest"]);
+
+app.use((req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD") return next();
+  const acceptGzip = /\bgzip\b/i.test(String(req.headers["accept-encoding"] || ""));
+  if (!acceptGzip) return next();
+
+  const relPath = req.path === "/" ? "/index.html" : req.path;
+  const ext = path.extname(relPath).toLowerCase();
+  if (!GZIP_EXTS.has(ext)) return next();
+
+  const absPath = path.resolve(publicDir, "." + relPath);
+  if (!absPath.startsWith(publicDir + path.sep)) return next();
+
+  let stat;
+  try {
+    stat = fs.statSync(absPath);
+    if (!stat.isFile()) return next();
+  } catch {
+    return next();
+  }
+
+  let entry = staticGzipCache.get(absPath);
+  if (!entry || entry.mtimeMs !== stat.mtimeMs) {
+    const raw = fs.readFileSync(absPath);
+    entry = { mtimeMs: stat.mtimeMs, gz: zlib.gzipSync(raw, { level: 6 }) };
+    staticGzipCache.set(absPath, entry);
+  }
+
+  const maxAge = ext === ".html" ? 0 : 300;
+  res.setHeader("Content-Encoding", "gzip");
+  res.setHeader("Vary", "Accept-Encoding");
+  res.setHeader("Cache-Control", `public, max-age=${maxAge}`);
+  res.type(ext);
+  res.setHeader("Content-Length", String(entry.gz.length));
+  if (req.method === "HEAD") return res.end();
+  return res.end(entry.gz);
+});
+
+app.use(express.static(publicDir, {
+  setHeaders(res, filePath) {
+    const ext = path.extname(filePath).toLowerCase();
+    res.setHeader("Cache-Control", ext === ".html" ? "public, max-age=0" : "public, max-age=300");
+  },
+}));
 
 // ── Numeric / Date / Weekly Aggregation Helpers (mirrors StockCat Phase 7) ──
 
@@ -1212,6 +1281,7 @@ async function getWholeMarketCatalog({ force = false } = {}) {
         if (map.size > 0) {
           marketCatalogCache.map = map;
           marketCatalogCache.fetchedAt = Date.now();
+          invalidateStocksPayloadCache();
         }
         return marketCatalogCache.map;
       })
@@ -1491,12 +1561,12 @@ async function ensureStocksSeeded() {
           }
         }
 
-        const allStocks = await stockStore.getAllStocks();
-        try {
-          await backfillDailyPricesFromFinMind(allStocks);
-        } catch (_err) {
-          // Non-fatal: baseline daily series remains available
-        }
+        stockStore.getAllStocks()
+          .then((allStocks) => backfillDailyPricesFromFinMind(allStocks))
+          .then((count) => { if (count > 0) invalidateStocksPayloadCache(); })
+          .catch(() => {
+            // Non-fatal: baseline daily series remains available
+          });
         return;
       }
 
@@ -1543,25 +1613,51 @@ app.get("/api/config", (_req, res) => {
   });
 });
 
-app.get("/api/stocks", async (_req, res) => {
+app.get("/api/stocks", async (req, res) => {
   try {
-    const [, catalog] = await Promise.all([ensureStocksSeeded(), getWholeMarketCatalog()]);
-    const stored = await stockStore.getAllStocks();
-    const mergedBySym = new Map();
+    await ensureStocksSeeded();
 
-    for (const [sym, cat] of catalog.entries()) {
-      mergedBySym.set(sym, cat);
+    // Non-blocking catalog refresh: return stored stocks immediately on cold start
+    // while warming the whole-market OpenAPI catalog in the background.
+    const catalog = marketCatalogCache.map;
+    const effectiveTtl = catalog.size >= 1500 ? CATALOG_TTL_MS : 2 * 60 * 1000;
+    const catalogStale = catalog.size === 0 || Date.now() - marketCatalogCache.fetchedAt >= effectiveTtl;
+    if (catalogStale) {
+      getWholeMarketCatalog().catch(() => {});
     }
-    for (const s of stored) {
-      if (!COMMON_STOCK_SYMBOL_RE.test(String(s?.symbol || "").trim())) continue;
-      mergedBySym.set(s.symbol, mergeStoredWithCatalog(s, catalog.get(s.symbol)));
+
+    if (stocksPayloadCache.version !== stocksCacheVersion || !stocksPayloadCache.raw) {
+      const stored = await stockStore.getAllStocks();
+      const mergedBySym = new Map();
+
+      for (const [sym, cat] of catalog.entries()) {
+        mergedBySym.set(sym, cat);
+      }
+      for (const s of stored) {
+        if (!COMMON_STOCK_SYMBOL_RE.test(String(s?.symbol || "").trim())) continue;
+        mergedBySym.set(s.symbol, mergeStoredWithCatalog(s, catalog.get(s.symbol)));
+      }
+
+      const stocks = [...mergedBySym.values()]
+        .sort((a, b) => String(a.symbol).localeCompare(String(b.symbol)))
+        .map(buildStockSummary);
+
+      const raw = Buffer.from(JSON.stringify({ stocks, totalCount: stocks.length }));
+      const gz = zlib.gzipSync(raw, { level: 6 });
+      stocksPayloadCache = { raw, gz, version: stocksCacheVersion };
     }
 
-    const stocks = [...mergedBySym.values()]
-      .sort((a, b) => String(a.symbol).localeCompare(String(b.symbol)))
-      .map(buildStockSummary);
-
-    res.json({ stocks, totalCount: stocks.length });
+    const acceptGzip = /\bgzip\b/i.test(String(req.headers["accept-encoding"] || ""));
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Vary", "Accept-Encoding");
+    res.setHeader("Cache-Control", "public, max-age=15, stale-while-revalidate=60");
+    if (acceptGzip && stocksPayloadCache.gz) {
+      res.setHeader("Content-Encoding", "gzip");
+      res.setHeader("Content-Length", String(stocksPayloadCache.gz.length));
+      return res.end(stocksPayloadCache.gz);
+    }
+    res.setHeader("Content-Length", String(stocksPayloadCache.raw.length));
+    return res.end(stocksPayloadCache.raw);
   } catch (err) {
     console.error("GET /api/stocks failed:", err);
     res.status(500).json({ error: "Failed to load stocks." });
@@ -2076,4 +2172,7 @@ const HOST = process.env.K_SERVICE ? "0.0.0.0" : "127.0.0.1";
 app.listen(PORT, HOST, () => {
   const modeLabel = USE_SQLITE ? `SQLite (${sqliteStore.dbPath})` : `Firestore (${firebaseConfig.projectId}/${firebaseConfig.firestoreDatabaseId})`;
   console.log(`StockCat dashboard listening at http://localhost:${PORT} [${modeLabel}]`);
+  // Warm caches in the background so the first visitor gets an instant response
+  ensureStocksSeeded().catch((err) => console.warn("Startup seed warm failed:", err?.message || err));
+  getWholeMarketCatalog().catch((err) => console.warn("Startup catalog warm failed:", err?.message || err));
 });

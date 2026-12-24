@@ -3384,6 +3384,15 @@ els.detailChartCanvas.addEventListener("mouseleave", hideLegendTip);
 async function initApp() {
   setSidebarExpanded(false);
 
+  // Start loading stocks in parallel with /api/config to eliminate boot waterfall
+  const stocksPromise = loadStocks().then(() => {
+    if (state.stocks.length > 0 && state.stocks.length < 500) {
+      setTimeout(() => {
+        if (state.stocks.length < 500) loadStocks();
+      }, 12000);
+    }
+  });
+
   try {
     const resp = await fetch("/api/config");
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -3393,7 +3402,7 @@ async function initApp() {
     if (state.storageMode === "sqlite") {
       state.user = { uid: "local", displayName: "Local SQLite" };
       renderAuthArea();
-      await Promise.all([loadLocalUserData(), loadStocks()]);
+      await Promise.all([loadLocalUserData(), stocksPromise]);
       return;
     }
 
@@ -3405,7 +3414,7 @@ async function initApp() {
   }
 
   renderAuthArea();
-  await loadStocks();
+  await stocksPromise;
 }
 
 initApp();
