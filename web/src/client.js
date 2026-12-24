@@ -1199,11 +1199,11 @@ function renderTable() {
       { text: fmtNum(getStockMetricValue(s, "ros"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "ato"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "em")), cls: "num" },
-      { text: fmtSigned(s.revenueYoyPct, "%"), cls: `num ${signClass(s.revenueYoyPct)}` },
+      { text: fmtSigned(s.revenueYoyPct, "%"), cls: "num" },
       { text: fmtNum(s.debtRatioPct, "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "currentRatioPct"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "quickRatioPct"), "%"), cls: "num" },
-      { text: fmtNum(getStockMetricValue(s, "freeCashFlowBn")), cls: `num ${signClass(getStockMetricValue(s, "freeCashFlowBn"))}` },
+      { text: fmtNum(getStockMetricValue(s, "freeCashFlowBn")), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "expRoeHighPct"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "expRoeLowPct"), "%"), cls: "num" },
     ];
@@ -1254,14 +1254,14 @@ function renderMetricTiles(stock) {
   els.tileAto.textContent = fmtNum(getStockMetricValue(stock, "ato"), "%");
   els.tileEm.textContent = fmtNum(getStockMetricValue(stock, "em"));
   els.tileRevYoy.textContent = fmtSigned(stock.revenueYoyPct, "%");
-  els.tileRevYoy.className = signClass(stock.revenueYoyPct);
+  els.tileRevYoy.className = "";
   els.tileDebt.textContent = fmtNum(stock.debtRatioPct, "%");
   if (els.tileCurr) els.tileCurr.textContent = fmtNum(getStockMetricValue(stock, "currentRatioPct"), "%");
   if (els.tileQuick) els.tileQuick.textContent = fmtNum(getStockMetricValue(stock, "quickRatioPct"), "%");
   if (els.tileFcf) {
     const fcfVal = getStockMetricValue(stock, "freeCashFlowBn");
     els.tileFcf.textContent = fmtNum(fcfVal);
-    els.tileFcf.className = signClass(fcfVal);
+    els.tileFcf.className = "";
   }
   if (els.tileExpRoeH) els.tileExpRoeH.textContent = fmtNum(getStockMetricValue(stock, "expRoeHighPct"), "%");
   if (els.tileExpRoeL) els.tileExpRoeL.textContent = fmtNum(getStockMetricValue(stock, "expRoeLowPct"), "%");
