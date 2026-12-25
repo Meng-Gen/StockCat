@@ -1442,7 +1442,15 @@ function buildStockSummary(stock) {
   };
 }
 
-// ── Auth Middleware for Privileged Sync Routes ──────────────────────────────
+// ── Auth Middleware for Privileged Sync & Private Cloud Run Routes ──────────
+
+const AUTH_ALLOWED_EMAILS = new Set(
+  String(process.env.AUTH_ALLOWED_EMAIL || process.env.AUTH_ALLOWED_EMAILS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+);
+const REQUIRE_APP_AUTH = IS_CLOUD_RUN && !USE_SQLITE && AUTH_ALLOWED_EMAILS.size > 0;
 
 async function requireVerifiedUser(req, res, next) {
   if (USE_SQLITE && !IS_CLOUD_RUN) {
@@ -1455,7 +1463,14 @@ async function requireVerifiedUser(req, res, next) {
   }
   const idToken = header.slice("Bearer ".length).trim();
   try {
-    req.user = await adminAuth.verifyIdToken(idToken);
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    if (AUTH_ALLOWED_EMAILS.size > 0) {
+      const email = String(decoded?.email || "").trim().toLowerCase();
+      if (!decoded?.email_verified || !AUTH_ALLOWED_EMAILS.has(email)) {
+        return res.status(403).json({ error: "Access denied. This account is not authorized." });
+      }
+    }
+    req.user = decoded;
     return next();
   } catch (err) {
     return res.status(401).json({ error: "Invalid or expired sign-in token." });
@@ -1672,7 +1687,14 @@ app.get("/api/config", (_req, res) => {
     storageMode: USE_SQLITE ? "sqlite" : "firestore",
     firebaseConfig: USE_SQLITE ? null : firebaseConfig,
     pythonDbAvailable: USE_SQLITE ? fs.existsSync(PYTHON_SQLITE_PATH) : false,
+    requireAuth: REQUIRE_APP_AUTH,
   });
+});
+
+app.use("/api", (req, res, next) => {
+  if (!REQUIRE_APP_AUTH) return next();
+  if (req.path === "/health" || req.path === "/config") return next();
+  return requireVerifiedUser(req, res, next);
 });
 
 app.get("/api/stocks", async (req, res) => {

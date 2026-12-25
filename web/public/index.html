@@ -327,6 +327,19 @@
     </div>
   </main>
 
+  <div id="authGateOverlay" class="auth-gate-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="authGateTitle">
+    <div class="auth-gate-card">
+      <div class="auth-gate-brand">StockCat</div>
+      <h2 id="authGateTitle">Sign in required</h2>
+      <p id="authGateMessage" class="auth-gate-message">Sign in with your authorized Google account to access this dashboard.</p>
+      <p id="authGateError" class="auth-gate-error hidden" role="alert"></p>
+      <div class="auth-gate-actions">
+        <button id="authGateSignInBtn" type="button" class="btn btn-primary">Sign in with Google</button>
+        <button id="authGateSignOutBtn" type="button" class="btn btn-secondary hidden">Sign out / Switch account</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="/app.bundle.js"></script>
 </body>
 </html>

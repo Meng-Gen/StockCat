@@ -67,6 +67,7 @@ function handleFirestoreError(error, operationType, path) {
 // ── App State ────────────────────────────────────────────────────────────────
 const state = {
   storageMode: "firestore",
+  requireAuth: false,
   stocks: [],
   filtered: [],
   selectedSymbol: null,
@@ -110,6 +111,11 @@ const els = {
   searchInput: document.getElementById("searchInput"),
   refreshMarketBtn: document.getElementById("refreshMarketBtn"),
   authArea: document.getElementById("authArea"),
+  authGateOverlay: document.getElementById("authGateOverlay"),
+  authGateMessage: document.getElementById("authGateMessage"),
+  authGateError: document.getElementById("authGateError"),
+  authGateSignInBtn: document.getElementById("authGateSignInBtn"),
+  authGateSignOutBtn: document.getElementById("authGateSignOutBtn"),
   kpiCount: document.getElementById("kpiCount"),
   kpiWatchlist: document.getElementById("kpiWatchlist"),
   watchlistOnlyBtn: document.getElementById("watchlistOnlyBtn"),
@@ -366,12 +372,65 @@ async function loadLocalUserData() {
   }
 }
 
+async function authedFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (auth?.currentUser) {
+    try {
+      const token = await auth.currentUser.getIdToken();
+      if (token) headers.set("Authorization", `Bearer ${token}`);
+    } catch (_err) {
+      // Ignore token fetch error; server will return 401 if auth is required.
+    }
+  }
+  return fetch(url, { ...options, headers });
+}
+
+function setAuthGate({ visible, error = "", showSignOut = false, message = "" } = {}) {
+  if (!els.authGateOverlay) return;
+  els.authGateOverlay.classList.toggle("hidden", !visible);
+  if (els.authGateMessage && message) {
+    els.authGateMessage.textContent = message;
+  }
+  if (els.authGateError) {
+    els.authGateError.textContent = error;
+    els.authGateError.classList.toggle("hidden", !error);
+  }
+  if (els.authGateSignInBtn) {
+    els.authGateSignInBtn.classList.toggle("hidden", showSignOut);
+  }
+  if (els.authGateSignOutBtn) {
+    els.authGateSignOutBtn.classList.toggle("hidden", !showSignOut);
+  }
+}
+
+if (els.authGateSignInBtn) {
+  els.authGateSignInBtn.addEventListener("click", () => {
+    setAuthGate({ visible: true, error: "" });
+    ensureSignedIn();
+  });
+}
+if (els.authGateSignOutBtn) {
+  els.authGateSignOutBtn.addEventListener("click", () => {
+    if (auth) signOut(auth);
+  });
+}
+
+function schedulePartialStocksRefresh(attempt = 0) {
+  if (attempt >= 3 || state.stocks.length === 0 || state.stocks.length >= 1500) return;
+  setTimeout(async () => {
+    if (state.stocks.length >= 1500) return;
+    if (state.requireAuth && !auth?.currentUser) return;
+    await loadStocks();
+    schedulePartialStocksRefresh(attempt + 1);
+  }, 10000);
+}
+
 function initFirebaseBackend(firebaseConfig) {
   app = initializeApp(firebaseConfig);
   auth = getAuth(app);
   db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
-  onAuthStateChanged(auth, (user) => {
+  onAuthStateChanged(auth, async (user) => {
     state.user = user;
     renderAuthArea();
 
@@ -387,10 +446,28 @@ function initFirebaseBackend(firebaseConfig) {
     if (!user) {
       state.watchlists.clear();
       state.presets = [];
+      if (state.requireAuth) {
+        state.stocks = [];
+        state.filtered = [];
+        state.selectedSymbol = null;
+        renderKpis();
+        setAuthGate({
+          visible: true,
+          message: "Sign in with your authorized Google account to access this dashboard.",
+        });
+      }
       renderUserPresets();
       applyFiltersAndRender();
       renderDetail();
       return;
+    }
+
+    if (state.requireAuth) {
+      setAuthGate({ visible: true, message: "Verifying access..." });
+      const ok = await loadStocks();
+      if (!ok) return;
+      setAuthGate({ visible: false });
+      schedulePartialStocksRefresh(0);
     }
 
     const wlQuery = query(collection(db, "watchlists"), where("ownerId", "==", user.uid));
@@ -426,7 +503,24 @@ function initFirebaseBackend(firebaseConfig) {
 // ── Stock Loading (Whole-Market OpenAPI Catalog + Stored Fundamentals via /api/stocks) ──
 async function loadStocks() {
   try {
-    const resp = await fetch("/api/stocks");
+    const resp = await authedFetch("/api/stocks");
+    if (resp.status === 401 && state.requireAuth) {
+      setAuthGate({
+        visible: true,
+        message: "Sign in with your authorized Google account to access this dashboard.",
+      });
+      return false;
+    }
+    if (resp.status === 403 && state.requireAuth) {
+      const signedInEmail = auth?.currentUser?.email || "This account";
+      setAuthGate({
+        visible: true,
+        showSignOut: true,
+        message: `Access denied for ${signedInEmail}.`,
+        error: "This account is not authorized to view this dashboard. Sign out and try an authorized Google account.",
+      });
+      return false;
+    }
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const json = await resp.json();
     const prevFullBySym = new Map(
@@ -448,8 +542,10 @@ async function loadStocks() {
     renderKpis();
     applyFiltersAndRender();
     renderDetail();
+    return true;
   } catch (err) {
     showBanner(`Unable to load market data: ${err?.message || err}`, "error");
+    return false;
   }
 }
 
@@ -1412,7 +1508,7 @@ async function loadFinancialReports(symbol) {
   els.reportsList.appendChild(loading);
 
   try {
-    const resp = await fetch(`/api/stocks/${encodeURIComponent(symbol)}/reports?years=5`);
+    const resp = await authedFetch(`/api/stocks/${encodeURIComponent(symbol)}/reports?years=5`);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const json = await resp.json();
     const list = Array.isArray(json.reports) ? json.reports : [];
@@ -1438,7 +1534,7 @@ async function ensureStockDetail(stock) {
   const targetSymbol = stock.symbol;
   detailInFlight.add(targetSymbol);
   try {
-    const resp = await fetch(`/api/stocks/${encodeURIComponent(targetSymbol)}`);
+    const resp = await authedFetch(`/api/stocks/${encodeURIComponent(targetSymbol)}`);
     if (!resp.ok) return;
     const json = await resp.json();
     if (json?.stock) {
@@ -1486,7 +1582,7 @@ function scheduleAutoHydrate(stock) {
       els.syncCurrentBtn.textContent = "Syncing...";
     }
     try {
-      const resp = await fetch(`/api/stocks/${encodeURIComponent(targetSymbol)}/hydrate`, {
+      const resp = await authedFetch(`/api/stocks/${encodeURIComponent(targetSymbol)}/hydrate`, {
         method: "POST",
       });
       if (!resp.ok) return;
@@ -3459,39 +3555,47 @@ els.detailChartCanvas.addEventListener("mouseleave", hideLegendTip);
 async function initApp() {
   setSidebarExpanded(false);
 
-  // Start loading stocks in parallel with /api/config to eliminate boot waterfall
-  const schedulePartialStocksRefresh = (attempt = 0) => {
-    if (attempt >= 3 || state.stocks.length === 0 || state.stocks.length >= 1500) return;
-    setTimeout(async () => {
-      if (state.stocks.length >= 1500) return;
-      await loadStocks();
-      schedulePartialStocksRefresh(attempt + 1);
-    }, 10000);
-  };
-  const stocksPromise = loadStocks().then(() => {
-    schedulePartialStocksRefresh(0);
-  });
-
+  let cfg = null;
   try {
     const resp = await fetch("/api/config");
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const cfg = await resp.json();
-    state.storageMode = cfg.storageMode === "sqlite" ? "sqlite" : "firestore";
-
-    if (state.storageMode === "sqlite") {
-      state.user = { uid: "local", displayName: "Local SQLite" };
-      renderAuthArea();
-      await Promise.all([loadLocalUserData(), stocksPromise]);
-      return;
-    }
-
-    if (cfg.firebaseConfig) {
-      initFirebaseBackend(cfg.firebaseConfig);
-    }
+    cfg = await resp.json();
   } catch (err) {
     console.error("Failed to load /api/config:", err);
   }
 
+  state.storageMode = cfg?.storageMode === "sqlite" ? "sqlite" : "firestore";
+  state.requireAuth = Boolean(cfg?.requireAuth);
+
+  if (state.storageMode === "sqlite") {
+    state.user = { uid: "local", displayName: "Local SQLite" };
+    renderAuthArea();
+    const stocksPromise = loadStocks().then(() => schedulePartialStocksRefresh(0));
+    await Promise.all([loadLocalUserData(), stocksPromise]);
+    return;
+  }
+
+  if (state.requireAuth) {
+    setAuthGate({
+      visible: true,
+      message: "Checking sign-in status...",
+    });
+    if (cfg?.firebaseConfig) {
+      initFirebaseBackend(cfg.firebaseConfig);
+    } else {
+      setAuthGate({
+        visible: true,
+        error: "Firebase Auth configuration is missing on the server.",
+      });
+    }
+    renderAuthArea();
+    return;
+  }
+
+  const stocksPromise = loadStocks().then(() => schedulePartialStocksRefresh(0));
+  if (cfg?.firebaseConfig) {
+    initFirebaseBackend(cfg.firebaseConfig);
+  }
   renderAuthArea();
   await stocksPromise;
 }
