@@ -1262,21 +1262,14 @@ body {
 }
 
 .stock-table td.cell-warning {
-  position: relative;
-  padding-left: 18px;
   color: var(--gold);
   background: rgba(251, 191, 36, 0.1);
   font-weight: 600;
 }
 
 .stock-table td.cell-warning::before {
-  content: "⚠";
-  position: absolute;
-  left: 4px;
-  top: 50%;
-  transform: translateY(-50%);
+  content: "⚠ ";
   font-size: 10px;
-  line-height: 1;
 }
 
 /* Charts */
