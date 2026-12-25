@@ -86,6 +86,28 @@ npm start   # http://localhost:8080
 
 See [docs/DEPLOY.md](docs/DEPLOY.md) for step-by-step instructions to deploy to **Google Cloud Run (free Starter Tier)**, map a free `.cloud.run` custom URL, or stop/delete the service.
 
+### Managing Allowed Google Accounts (Cloud Run)
+
+On Cloud Run with Firestore, setting `AUTH_ALLOWED_EMAIL` enables the app-level Firebase Auth Google Sign-In gate (automatically skipped on `localhost`). No code change, rebuild, or commit is needed — pass a comma-separated list of verified Google emails using `gcloud`'s `^:^` custom delimiter so commas stay inside the value:
+
+```bash
+gcloud run services update stockcat-web \
+  --project="<PROJECT_ID>" \
+  --region="<REGION>" \
+  --update-env-vars="^:^AUTH_ALLOWED_EMAIL=<OWNER_EMAIL>,<SECOND_EMAIL>"
+```
+
+Check the current allowlist:
+
+```bash
+gcloud run services describe stockcat-web \
+  --project="<PROJECT_ID>" \
+  --region="<REGION>" \
+  --format="value(spec.template.spec.containers[0].env)"
+```
+
+To remove an account, re-run `gcloud run services update` without that email. Removing all emails disables the sign-in gate. Each allowed user shares market/stock data while keeping private watchlists and screener presets.
+
 ## Verification & Offline Unit Tests
 
 ```bash
