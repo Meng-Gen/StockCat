@@ -1296,6 +1296,8 @@ function renderTable() {
     const currWarn = currVal !== null && currVal !== undefined && Number.isFinite(Number(currVal)) && Number(currVal) < 200;
     const quickVal = getStockMetricValue(s, "quickRatioPct");
     const quickWarn = quickVal !== null && quickVal !== undefined && Number.isFinite(Number(quickVal)) && Number(quickVal) < 100;
+    const fcfVal = getStockMetricValue(s, "freeCashFlowBn");
+    const fcfWarn = fcfVal !== null && fcfVal !== undefined && Number.isFinite(Number(fcfVal)) && Number(fcfVal) < 0;
 
     const cells = [
       { text: fmtNum(s.closePrice), cls: `num ${signClass(s.spread)}` },
@@ -1308,7 +1310,7 @@ function renderTable() {
       { text: fmtNum(debtVal, "%"), cls: `num${debtWarn ? " cell-warning" : ""}`, title: debtWarn ? "High debt ratio (> 50%)" : "" },
       { text: fmtNum(currVal, "%"), cls: `num${currWarn ? " cell-warning" : ""}`, title: currWarn ? "Low current ratio (< 200%)" : "" },
       { text: fmtNum(quickVal, "%"), cls: `num${quickWarn ? " cell-warning" : ""}`, title: quickWarn ? "Low quick ratio (< 100%)" : "" },
-      { text: fmtNum(getStockMetricValue(s, "freeCashFlowBn")), cls: "num" },
+      { text: fmtNum(fcfVal), cls: `num${fcfWarn ? " cell-warning" : ""}`, title: fcfWarn ? "Negative free cash flow (< 0)" : "" },
       { text: fmtNum(getStockMetricValue(s, "expRoeHighPct"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "expRoeLowPct"), "%"), cls: "num" },
     ];
@@ -1400,6 +1402,7 @@ function renderMetricTiles(stock) {
     const fcfVal = getStockMetricValue(stock, "freeCashFlowBn");
     els.tileFcf.textContent = fmtNum(fcfVal);
     els.tileFcf.className = "";
+    applyTileWarning(els.tileFcf, isNumWarn(fcfVal, (v) => v < 0), "Negative free cash flow (< 0)");
   }
   if (els.tileExpRoeH) els.tileExpRoeH.textContent = fmtNum(getStockMetricValue(stock, "expRoeHighPct"), "%");
   if (els.tileExpRoeL) els.tileExpRoeL.textContent = fmtNum(getStockMetricValue(stock, "expRoeLowPct"), "%");
