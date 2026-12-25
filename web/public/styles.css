@@ -45,8 +45,7 @@ body {
 }
 
 .topbar-inner {
-  max-width: 1520px;
-  margin: 0 auto;
+  width: 100%;
   padding: 12px 20px;
   display: flex;
   flex-wrap: wrap;
@@ -1242,18 +1241,24 @@ body {
 }
 
 .tile.tile-warning {
+  position: relative;
   background: rgba(251, 191, 36, 0.12);
   border: 1px solid rgba(251, 191, 36, 0.5);
 }
 
 .tile.tile-warning strong {
   color: var(--gold);
+  white-space: nowrap;
 }
 
-.tile.tile-warning strong::after {
-  content: " ⚠";
+.tile.tile-warning::after {
+  content: "⚠";
+  position: absolute;
+  top: 6px;
+  right: 8px;
   font-size: 11px;
-  vertical-align: middle;
+  line-height: 1;
+  color: var(--gold);
 }
 
 .stock-table td.cell-warning {
