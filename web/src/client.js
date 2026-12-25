@@ -1288,6 +1288,15 @@ function renderTable() {
     tdName.textContent = s.name || s.symbol;
     tr.appendChild(tdName);
 
+    const revYoy = s.revenueYoyPct;
+    const revYoyWarn = revYoy !== null && revYoy !== undefined && Number.isFinite(Number(revYoy)) && Number(revYoy) < 0;
+    const debtVal = s.debtRatioPct;
+    const debtWarn = debtVal !== null && debtVal !== undefined && Number.isFinite(Number(debtVal)) && Number(debtVal) > 50;
+    const currVal = getStockMetricValue(s, "currentRatioPct");
+    const currWarn = currVal !== null && currVal !== undefined && Number.isFinite(Number(currVal)) && Number(currVal) < 200;
+    const quickVal = getStockMetricValue(s, "quickRatioPct");
+    const quickWarn = quickVal !== null && quickVal !== undefined && Number.isFinite(Number(quickVal)) && Number(quickVal) < 100;
+
     const cells = [
       { text: fmtNum(s.closePrice), cls: `num ${signClass(s.spread)}` },
       { text: fmtNum(getStockMetricValue(s, "roe"), "%"), cls: "num" },
@@ -1295,10 +1304,10 @@ function renderTable() {
       { text: fmtNum(getStockMetricValue(s, "ros"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "ato"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "em")), cls: "num" },
-      { text: fmtSigned(s.revenueYoyPct, "%"), cls: "num" },
-      { text: fmtNum(s.debtRatioPct, "%"), cls: "num" },
-      { text: fmtNum(getStockMetricValue(s, "currentRatioPct"), "%"), cls: "num" },
-      { text: fmtNum(getStockMetricValue(s, "quickRatioPct"), "%"), cls: "num" },
+      { text: fmtSigned(revYoy, "%"), cls: `num${revYoyWarn ? " cell-warning" : ""}`, title: revYoyWarn ? "Negative revenue YoY (< 0%)" : "" },
+      { text: fmtNum(debtVal, "%"), cls: `num${debtWarn ? " cell-warning" : ""}`, title: debtWarn ? "High debt ratio (> 50%)" : "" },
+      { text: fmtNum(currVal, "%"), cls: `num${currWarn ? " cell-warning" : ""}`, title: currWarn ? "Low current ratio (< 200%)" : "" },
+      { text: fmtNum(quickVal, "%"), cls: `num${quickWarn ? " cell-warning" : ""}`, title: quickWarn ? "Low quick ratio (< 100%)" : "" },
       { text: fmtNum(getStockMetricValue(s, "freeCashFlowBn")), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "expRoeHighPct"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "expRoeLowPct"), "%"), cls: "num" },
@@ -1307,6 +1316,7 @@ function renderTable() {
       const td = document.createElement("td");
       td.className = c.cls;
       td.textContent = c.text;
+      if (c.title) td.title = c.title;
       tr.appendChild(td);
     }
 
@@ -1341,6 +1351,21 @@ function renderTable() {
   }
 }
 
+function applyTileWarning(valueEl, isWarning, titleText) {
+  const tile = valueEl?.closest(".tile");
+  if (!tile) return;
+  tile.classList.toggle("tile-warning", isWarning);
+  if (isWarning) {
+    tile.title = titleText;
+  } else {
+    tile.removeAttribute("title");
+  }
+}
+
+function isNumWarn(value, predicate) {
+  return value !== null && value !== undefined && Number.isFinite(Number(value)) && predicate(Number(value));
+}
+
 function renderMetricTiles(stock) {
   if (!stock) return;
   const dupont = getLatestDupont(stock);
@@ -1349,11 +1374,28 @@ function renderMetricTiles(stock) {
   els.tileRos.textContent = fmtNum(getStockMetricValue(stock, "ros"), "%");
   els.tileAto.textContent = fmtNum(getStockMetricValue(stock, "ato"), "%");
   els.tileEm.textContent = fmtNum(getStockMetricValue(stock, "em"));
-  els.tileRevYoy.textContent = fmtSigned(stock.revenueYoyPct, "%");
+
+  const revYoy = stock.revenueYoyPct;
+  els.tileRevYoy.textContent = fmtSigned(revYoy, "%");
   els.tileRevYoy.className = "";
-  els.tileDebt.textContent = fmtNum(stock.debtRatioPct, "%");
-  if (els.tileCurr) els.tileCurr.textContent = fmtNum(getStockMetricValue(stock, "currentRatioPct"), "%");
-  if (els.tileQuick) els.tileQuick.textContent = fmtNum(getStockMetricValue(stock, "quickRatioPct"), "%");
+  applyTileWarning(els.tileRevYoy, isNumWarn(revYoy, (v) => v < 0), "Negative revenue YoY (< 0%)");
+
+  const debtVal = stock.debtRatioPct;
+  els.tileDebt.textContent = fmtNum(debtVal, "%");
+  applyTileWarning(els.tileDebt, isNumWarn(debtVal, (v) => v > 50), "High debt ratio (> 50%)");
+
+  const currVal = getStockMetricValue(stock, "currentRatioPct");
+  if (els.tileCurr) {
+    els.tileCurr.textContent = fmtNum(currVal, "%");
+    applyTileWarning(els.tileCurr, isNumWarn(currVal, (v) => v < 200), "Low current ratio (< 200%)");
+  }
+
+  const quickVal = getStockMetricValue(stock, "quickRatioPct");
+  if (els.tileQuick) {
+    els.tileQuick.textContent = fmtNum(quickVal, "%");
+    applyTileWarning(els.tileQuick, isNumWarn(quickVal, (v) => v < 100), "Low quick ratio (< 100%)");
+  }
+
   if (els.tileFcf) {
     const fcfVal = getStockMetricValue(stock, "freeCashFlowBn");
     els.tileFcf.textContent = fmtNum(fcfVal);
