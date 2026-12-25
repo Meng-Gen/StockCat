@@ -1694,6 +1694,8 @@ app.get("/api/config", (_req, res) => {
 app.use("/api", (req, res, next) => {
   if (!REQUIRE_APP_AUTH) return next();
   if (req.path === "/health" || req.path === "/config") return next();
+  // Browser <a> link clicks cannot attach Authorization headers; this route only 302-redirects to public TWSE PDFs.
+  if (req.method === "GET" && /^\/stocks\/[A-Za-z0-9]{4,10}\/reports\/pdf$/.test(req.path)) return next();
   return requireVerifiedUser(req, res, next);
 });
 
