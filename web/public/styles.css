@@ -1054,6 +1054,45 @@ body {
   color: var(--gold);
 }
 
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.row-sync-btn {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 2px 3px;
+  line-height: 1;
+  border-radius: 4px;
+  transition: color 0.15s, background 0.15s;
+}
+
+.row-sync-btn:hover:not(:disabled) {
+  color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.row-sync-btn:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.row-sync-btn.syncing {
+  display: inline-block;
+  color: var(--accent);
+  animation: stockcat-spin 0.8s linear infinite;
+}
+
+@keyframes stockcat-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .sym-code {
   font-weight: 700;
   color: var(--accent);

@@ -1257,8 +1257,11 @@ function renderTable() {
     const tr = document.createElement("tr");
     if (s.symbol === state.selectedSymbol) tr.classList.add("selected");
 
-    // Star column
+    // Star & quick sync column
     const tdStar = document.createElement("td");
+    const rowActions = document.createElement("div");
+    rowActions.className = "row-actions";
+
     const starBtn = document.createElement("button");
     starBtn.type = "button";
     const isStarred = state.watchlists.has(s.symbol);
@@ -1269,7 +1272,20 @@ function renderTable() {
       e.stopPropagation();
       toggleWatchlist(s);
     });
-    tdStar.appendChild(starBtn);
+
+    const rowSyncBtn = document.createElement("button");
+    rowSyncBtn.type = "button";
+    rowSyncBtn.className = "row-sync-btn";
+    rowSyncBtn.textContent = "↻";
+    rowSyncBtn.title = `Sync live data for ${s.symbol}`;
+    rowSyncBtn.setAttribute("aria-label", `Sync ${s.symbol}`);
+    rowSyncBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      triggerSync({ symbol: s.symbol }, rowSyncBtn, { iconOnly: true });
+    });
+
+    rowActions.append(starBtn, rowSyncBtn);
+    tdStar.appendChild(rowActions);
     tr.appendChild(tdStar);
 
     // Symbol
@@ -3238,12 +3254,16 @@ els.savePresetForm.addEventListener("submit", async (e) => {
 });
 
 // ── Live Market Sync Actions (Backend API) ───────────────────────────────────
-async function triggerSync(body, buttonEl) {
+async function triggerSync(body, buttonEl, { iconOnly = false } = {}) {
   const user = await ensureSignedIn();
   if (!user) return;
   const origText = buttonEl.textContent;
   buttonEl.disabled = true;
-  buttonEl.textContent = "Syncing...";
+  if (iconOnly) {
+    buttonEl.classList.add("syncing");
+  } else {
+    buttonEl.textContent = "Syncing...";
+  }
   try {
     const headers = { "Content-Type": "application/json" };
     if (!isLocalSqliteMode()) {
@@ -3277,7 +3297,11 @@ async function triggerSync(body, buttonEl) {
     showBanner(`Sync failed: ${err?.message || err}`, "error");
   } finally {
     buttonEl.disabled = false;
-    buttonEl.textContent = origText;
+    if (iconOnly) {
+      buttonEl.classList.remove("syncing");
+    } else {
+      buttonEl.textContent = origText;
+    }
   }
 }
 
