@@ -1513,6 +1513,62 @@ function scheduleAutoHydrate(stock) {
   }, 350);
 }
 
+function symlogEncode(value, linThresh = 10) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return null;
+  const v = Number(value);
+  return Math.sign(v) * Math.log10(1 + Math.abs(v) / linThresh);
+}
+
+function symlogDecode(transformed, linThresh = 10) {
+  if (transformed === null || transformed === undefined || !Number.isFinite(Number(transformed))) return null;
+  const t = Number(transformed);
+  return Math.sign(t) * linThresh * (Math.pow(10, Math.abs(t)) - 1);
+}
+
+const SYMLOG_NICE_TICKS = [
+  -100000, -50000, -10000, -5000, -1000, -500, -200, -100, -50, -20, -10, -5,
+  0,
+  5, 10, 20, 50, 100, 200, 500, 1000, 5000, 10000, 50000, 100000,
+];
+
+function buildSymlogYAxis(rawValues, { linThresh = 10, position = "left", color = "#94a3b8", title = "", signed = false } = {}) {
+  const nums = rawValues.filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v))).map(Number);
+  const rawMin = nums.length ? Math.min(0, ...nums) : -10;
+  const rawMax = nums.length ? Math.max(0, ...nums) : 10;
+  const tMin = symlogEncode(rawMin, linThresh);
+  const tMax = symlogEncode(rawMax, linThresh);
+  const pad = Math.max(0.08, (tMax - tMin) * 0.1);
+  const axisMin = rawMin < 0 ? tMin - pad : 0;
+  const axisMax = rawMax > 0 ? tMax + pad : 0;
+  const minBound = symlogDecode(axisMin, linThresh);
+  const maxBound = symlogDecode(axisMax, linThresh);
+  const tickValues = SYMLOG_NICE_TICKS.filter((v) => v >= minBound && v <= maxBound).map((v) => ({
+    value: symlogEncode(v, linThresh),
+  }));
+  const formatTick = (raw) => {
+    const rounded = Math.round(raw);
+    const label = Math.abs(rounded) >= 1000 ? `${rounded.toLocaleString()}%` : `${rounded}%`;
+    return signed && rounded > 0 ? `+${label}` : label;
+  };
+  return {
+    position,
+    min: axisMin,
+    max: axisMax,
+    afterBuildTicks: (axis) => {
+      if (tickValues.length >= 2) axis.ticks = tickValues;
+    },
+    ticks: {
+      color,
+      callback: (v) => {
+        const raw = symlogDecode(v, linThresh);
+        return raw === null ? "" : formatTick(raw);
+      },
+    },
+    grid: { color: "rgba(148,163,184,0.1)" },
+    title: { display: Boolean(title), text: title, color, font: { size: 10 } },
+  };
+}
+
 function makeGuidesPlugin(guides = []) {
   return {
     id: "horizontalGuides",
@@ -2081,6 +2137,7 @@ function renderChart(stock) {
         `${latest.date}`
       : "No Non-op / Long-term Inv. data yet — click Sync Live Data.";
 
+    const nonOpRaw = series.map((d) => d.nonOpIncomeRatioPct);
     state.chartInstance = new Chart(ctx, {
       type: "line",
       data: {
@@ -2088,7 +2145,8 @@ function renderChart(stock) {
         datasets: [
           {
             label: "Non-op Income Ratio (%)",
-            data: series.map((d) => d.nonOpIncomeRatioPct),
+            data: nonOpRaw.map((v) => symlogEncode(v)),
+            rawData: nonOpRaw,
             borderColor: "#f472b6",
             backgroundColor: "#f472b6",
             tension: 0,
@@ -2114,16 +2172,18 @@ function renderChart(stock) {
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         plugins: buildChartPlugins({
-          labelFormatter: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y, "%")}`,
+          labelFormatter: (item) => {
+            const raw = Array.isArray(item.dataset.rawData) ? item.dataset.rawData[item.dataIndex] : item.parsed.y;
+            return `${item.dataset.label}: ${fmtNum(raw, "%")}`;
+          },
         }),
         scales: {
           x: commonScales.x,
-          y: {
+          y: buildSymlogYAxis(nonOpRaw, {
             position: "left",
-            ticks: { color: "#f472b6", callback: (v) => `${v}%` },
-            grid: { color: "rgba(148,163,184,0.1)" },
-            title: { display: true, text: "Non-op Income (%)", color: "#f472b6", font: { size: 10 } },
-          },
+            color: "#f472b6",
+            title: "Non-op Income (%, log)",
+          }),
           yLt: {
             position: "right",
             suggestedMin: 0,
@@ -2515,6 +2575,13 @@ function renderChart(stock) {
       els.dupontFormula.textContent = "No Evaluation Index data yet — click Sync Live Data.";
     }
 
+    const invRaw = series.map((d) => d.inventoryIndex);
+    const recRaw = series.map((d) => d.receivableIndex);
+    const gpRaw = series.map((d) => d.grossProfitIndex);
+    const sgaRaw = series.map((d) => d.sgaIndex);
+    const payRaw = series.map((d) => d.payableIndex);
+    const allEvalRaw = [...invRaw, ...recRaw, ...gpRaw, ...sgaRaw, ...payRaw];
+
     state.chartInstance = new Chart(ctx, {
       type: "bar",
       data: {
@@ -2522,7 +2589,8 @@ function renderChart(stock) {
         datasets: [
           {
             label: "Inventory Index (%)",
-            data: series.map((d) => d.inventoryIndex),
+            data: invRaw.map((v) => symlogEncode(v)),
+            rawData: invRaw,
             borderColor: "#fbbf24",
             backgroundColor: "rgba(251, 191, 36, 0.8)",
             borderWidth: 1,
@@ -2530,7 +2598,8 @@ function renderChart(stock) {
           },
           {
             label: "Receivable Index (%)",
-            data: series.map((d) => d.receivableIndex),
+            data: recRaw.map((v) => symlogEncode(v)),
+            rawData: recRaw,
             borderColor: "#f472b6",
             backgroundColor: "rgba(244, 114, 182, 0.8)",
             borderWidth: 1,
@@ -2538,7 +2607,8 @@ function renderChart(stock) {
           },
           {
             label: "Gross Profit Index (%)",
-            data: series.map((d) => d.grossProfitIndex),
+            data: gpRaw.map((v) => symlogEncode(v)),
+            rawData: gpRaw,
             borderColor: "#38bdf8",
             backgroundColor: "rgba(56, 189, 248, 0.8)",
             borderWidth: 1,
@@ -2546,7 +2616,8 @@ function renderChart(stock) {
           },
           {
             label: "SGA Index (%)",
-            data: series.map((d) => d.sgaIndex),
+            data: sgaRaw.map((v) => symlogEncode(v)),
+            rawData: sgaRaw,
             borderColor: "#a78bfa",
             backgroundColor: "rgba(167, 139, 250, 0.8)",
             borderWidth: 1,
@@ -2554,7 +2625,8 @@ function renderChart(stock) {
           },
           {
             label: "Payable Index (%)",
-            data: series.map((d) => d.payableIndex),
+            data: payRaw.map((v) => symlogEncode(v)),
+            rawData: payRaw,
             borderColor: "#34d399",
             backgroundColor: "rgba(52, 211, 153, 0.8)",
             borderWidth: 1,
@@ -2567,15 +2639,18 @@ function renderChart(stock) {
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         plugins: buildChartPlugins({
-          labelFormatter: (item) => `${item.dataset.label}: ${fmtSigned(item.parsed.y, "%")}`,
+          labelFormatter: (item) => {
+            const raw = Array.isArray(item.dataset.rawData) ? item.dataset.rawData[item.dataIndex] : item.parsed.y;
+            return `${item.dataset.label}: ${fmtSigned(raw, "%")}`;
+          },
         }),
         scales: {
           x: commonScales.x,
-          y: {
-            ticks: { color: "#94a3b8", callback: (v) => `${v}%` },
-            grid: { color: "rgba(148,163,184,0.1)" },
-            title: { display: true, text: "Index (% — ≤ 0% Healthy, > 0% Warning)", color: "#94a3b8", font: { size: 10 } },
-          },
+          y: buildSymlogYAxis(allEvalRaw, {
+            color: "#94a3b8",
+            title: "Index (%, log — ≤ 0% Healthy, > 0% Warning)",
+            signed: true,
+          }),
         },
       },
       plugins: [makeGuidesPlugin([{ value: 0, color: "rgba(248, 113, 113, 0.7)", label: "0% warning threshold" }])],
