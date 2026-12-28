@@ -1337,19 +1337,19 @@ function renderTable() {
 
     const cells = [
       { text: fmtNum(s.closePrice), cls: `num ${signClass(s.spread)}` },
-      { text: fmtNum(getStockMetricValue(s, "roe"), "%"), cls: "num" },
       { text: fmtNum(roicVal, "%"), cls: `num${roicWarn ? " cell-warning" : ""}`, title: roicWarn ? "Negative ROIC (< 0%)" : "" },
+      { text: fmtNum(getStockMetricValue(s, "roe"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "roa"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "ros"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "ato"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "em")), cls: "num" },
-      { text: fmtSigned(revYoy, "%"), cls: `num${revYoyWarn ? " cell-warning" : ""}`, title: revYoyWarn ? "Negative revenue YoY (< 0%)" : "" },
       { text: fmtNum(debtVal, "%"), cls: `num${debtWarn ? " cell-warning" : ""}`, title: debtWarn ? "High debt ratio (> 50%)" : "" },
       { text: fmtNum(currVal, "%"), cls: `num${currWarn ? " cell-warning" : ""}`, title: currWarn ? "Low current ratio (< 200%)" : "" },
       { text: fmtNum(quickVal, "%"), cls: `num${quickWarn ? " cell-warning" : ""}`, title: quickWarn ? "Low quick ratio (< 100%)" : "" },
       { text: fmtNum(fcfVal), cls: `num${fcfWarn ? " cell-warning" : ""}`, title: fcfWarn ? "Negative free cash flow (< 0)" : "" },
       { text: fmtNum(getStockMetricValue(s, "expRoeHighPct"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "expRoeLowPct"), "%"), cls: "num" },
+      { text: fmtSigned(revYoy, "%"), cls: `num${revYoyWarn ? " cell-warning" : ""}`, title: revYoyWarn ? "Negative revenue YoY (< 0%)" : "" },
     ];
     for (const c of cells) {
       const td = document.createElement("td");
