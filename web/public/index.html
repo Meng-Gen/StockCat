@@ -157,6 +157,7 @@
                     <th class="sortable" data-sort-field="name" data-default-dir="asc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Name"><span>Name</span><span class="sort-ind" aria-hidden="true"></span></button></th>
                     <th class="num sortable" data-sort-field="closePrice" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by Close Price"><span>Close</span><span class="sort-ind" aria-hidden="true"></span></button></th>
                     <th class="num sortable" data-sort-field="roe" data-default-dir="desc" aria-sort="descending"><button type="button" class="th-sort-btn" title="Sort by ROE — Return on Equity (Net Income / Equity)"><span>ROE%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
+                    <th class="num sortable" data-sort-field="roicPct" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by ROIC — Return on Invested Capital (TTM NOPAT / Avg Invested Capital)"><span>ROIC%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
                     <th class="num sortable" data-sort-field="roa" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by ROA — Return on Assets (Net Income / Total Assets)"><span>ROA%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
                     <th class="num sortable" data-sort-field="ros" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by ROS — Return on Sales / Net Margin (Net Income / Revenue)"><span>ROS%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
                     <th class="num sortable" data-sort-field="ato" data-default-dir="desc" aria-sort="none"><button type="button" class="th-sort-btn" title="Sort by ATO — Total Asset Turnover (Revenue / Total Assets)"><span>ATO%</span><span class="sort-ind" aria-hidden="true"></span></button></th>
@@ -171,7 +172,7 @@
                   </tr>
                 </thead>
                 <tbody id="stocksTableBody">
-                  <tr><td colspan="16" class="empty-cell">Loading Taiwan stock data...</td></tr>
+                  <tr><td colspan="17" class="empty-cell">Loading Taiwan stock data...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -233,6 +234,7 @@
               <div class="chart-section">
                 <div class="chart-tabs" role="tablist">
                   <button type="button" class="tab active" data-chart="dupont">DuPont Analysis</button>
+                  <button type="button" class="tab" data-chart="roic" title="Return on Invested Capital (NOPAT / Invested Capital)">ROIC</button>
                   <button type="button" class="tab" data-chart="structure">Financial Structure</button>
                   <button type="button" class="tab" data-chart="liquidity">Liquidity</button>
                   <button type="button" class="tab" data-chart="nonop" title="Non-operating Income Ratio &amp; Long-term Investments / Total Assets">Non-op &amp; LT Inv</button>
@@ -297,6 +299,7 @@
               <!-- Valuation & Fundamental Tiles -->
               <div class="metric-tiles">
                 <div class="tile"><span><abbr class="term-tip" data-tip="Return on Equity = Net Income / Equity (annualized sum of latest 4 quarters when Quarterly)" tabindex="0">ROE%</abbr></span><strong id="tileRoe">—</strong></div>
+                <div class="tile"><span><abbr class="term-tip" data-tip="Return on Invested Capital = TTM NOPAT / Avg Invested Capital (Equity + Interest-bearing Debt − Cash)" tabindex="0">ROIC%</abbr></span><strong id="tileRoic">—</strong></div>
                 <div class="tile"><span><abbr class="term-tip" data-tip="Return on Assets = Net Income / Total Assets (annualized sum of latest 4 quarters when Quarterly)" tabindex="0">ROA%</abbr></span><strong id="tileRoa">—</strong></div>
                 <div class="tile"><span><abbr class="term-tip" data-tip="Return on Sales / Net Margin = Net Income / Revenue (synced with left sidebar)" tabindex="0">ROS%</abbr></span><strong id="tileRos">—</strong></div>
                 <div class="tile"><span><abbr class="term-tip" data-tip="Total Asset Turnover = Revenue / Total Assets (annualized sum of latest 4 quarters when Quarterly)" tabindex="0">ATO%</abbr></span><strong id="tileAto">—</strong></div>

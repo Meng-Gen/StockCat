@@ -696,6 +696,79 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     }
   }
 
+  // 4b. Return on Invested Capital (ROIC = NOPAT / Invested Capital)
+  //   NOPAT            = Operating Income × (1 − effective tax rate)
+  //   Effective tax    = Income Tax / Pre-tax Income, clamped to [0, 40%]; 20% TW statutory fallback
+  //   Invested Capital = Total Equity + Interest-bearing Debt − Cash & Equivalents
+  const ROIC_STATUTORY_TAX = 0.2;
+  // Each row is stored under both its English type and Chinese origin_name (same value) — pick one.
+  const ROIC_DEBT_KEYS = [
+    ["ShorttermBorrowings", "短期借款"],
+    ["ShortTermNotesAndBillsPayable", "應付短期票券"],
+    ["LongtermLiabilitiesCurrentPortion", "一年或一營業週期內到期長期負債"],
+    ["BondsPayable", "應付公司債"],
+    ["LongtermBorrowings", "長期借款"],
+    ["CurrentLeaseLiabilities", "租賃負債－流動"],
+    ["NoncurrentLeaseLiabilities", "租賃負債－非流動"],
+  ];
+  const getInterestBearingDebt = (bs) =>
+    ROIC_DEBT_KEYS.reduce((s, [en, zh]) => s + (bs[en] ?? bs[zh] ?? 0), 0);
+  const getInvestedCapital = (bs) => {
+    if (!bs) return null;
+    const equity = getEquity(bs);
+    if (equity === null || equity === undefined) return null;
+    const cash = bs.CashAndCashEquivalents ?? bs["現金及約當現金"] ?? 0;
+    const ic = equity + getInterestBearingDebt(bs) - cash;
+    return ic > 0 ? ic : null;
+  };
+  const effectiveTaxRate = (tax, preTax) => {
+    if (tax === null || tax === undefined || !preTax || preTax <= 0) return ROIC_STATUTORY_TAX;
+    return Math.min(0.4, Math.max(0, tax / preTax));
+  };
+  const roicQuarters = [];
+  for (const dt of sortedIncDates) {
+    const inc = incByDate.get(dt);
+    const op = inc.OperatingIncome ?? inc["營業利益（損失）"] ?? null;
+    if (op === null) continue;
+    const preTax = inc.PreTaxIncome ?? inc["稅前淨利（淨損）"] ?? null;
+    const tax = inc.TAX ?? inc.IncomeTaxExpense ?? inc["所得稅費用（利益）"] ?? null;
+    roicQuarters.push({ dt, op, preTax, tax, ic: getInvestedCapital(bsByDate.get(dt)) });
+  }
+  const roicSeries = [];
+  for (let i = 0; i < roicQuarters.length; i++) {
+    const q = roicQuarters[i];
+    if (!q.ic) continue;
+    const prevIc = i > 0 ? roicQuarters[i - 1].ic : null;
+    const avgIc = prevIc ? (q.ic + prevIc) / 2 : q.ic;
+    const nopatQ = q.op * (1 - effectiveTaxRate(q.tax, q.preTax));
+    const roicPct = Number(((nopatQ * 4 / avgIc) * 100).toFixed(2));
+
+    let ttmRoicPct = null;
+    const win = roicQuarters.slice(Math.max(0, i - 3), i + 1);
+    const consecutive = win.length === 4
+      && (new Date(win[3].dt) - new Date(win[0].dt)) / 86400000 < 300;
+    if (consecutive) {
+      const opSum = win.reduce((s, w) => s + w.op, 0);
+      const preTaxSum = win.reduce((s, w) => s + (w.preTax ?? 0), 0);
+      const taxSum = win.every((w) => w.tax !== null && w.tax !== undefined)
+        ? win.reduce((s, w) => s + w.tax, 0)
+        : null;
+      const startIc = i >= 4 ? roicQuarters[i - 4].ic : null;
+      const ttmIc = startIc ? (q.ic + startIc) / 2 : q.ic;
+      const nopatTtm = opSum * (1 - effectiveTaxRate(taxSum, preTaxSum));
+      ttmRoicPct = Number(((nopatTtm / ttmIc) * 100).toFixed(2));
+    }
+    roicSeries.push({
+      date: q.dt,
+      roicPct,
+      ttmRoicPct,
+      nopatBn: Number((nopatQ / 1e8).toFixed(2)),
+      investedCapitalBn: Number((q.ic / 1e8).toFixed(2)),
+    });
+  }
+  const lastRoic = roicSeries[roicSeries.length - 1] || null;
+  const roicPctLatest = lastRoic ? (lastRoic.ttmRoicPct ?? lastRoic.roicPct) : null;
+
   // 5. Cash Flow Analysis (de-cumulate Taiwan IFRS YTD statements into standalone quarters, in 億 TWD)
   const cfByDate = new Map();
   for (const r of rawCf) {
@@ -931,6 +1004,8 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     operatingMarginPct: latestQ?.operatingMarginPct ?? existingDoc?.operatingMarginPct ?? null,
     netMarginPct: latestQ?.netMarginPct ?? existingDoc?.netMarginPct ?? null,
     roePct,
+    roicPct: roicPctLatest ?? existingDoc?.roicPct ?? null,
+    roicSeries: roicSeries.length ? roicSeries.slice(-12) : (existingDoc?.roicSeries || []),
     debtRatioPct,
     ttmEps,
     latestCashDividend: latestDiv?.cashDividend ?? existingDoc?.latestCashDividend ?? null,
@@ -1147,6 +1222,7 @@ async function fetchWholeMarketCatalogFromOpenApi() {
         operatingMarginPct: null,
         netMarginPct: null,
         roePct: null,
+        roicPct: null,
         debtRatioPct: null,
         ttmEps: null,
         latestCashDividend: null,
@@ -1421,6 +1497,7 @@ function buildStockSummary(stock) {
     operatingMarginPct: stock.operatingMarginPct ?? null,
     netMarginPct: stock.netMarginPct ?? null,
     roePct: stock.roePct ?? null,
+    roicPct: stock.roicPct ?? null,
     debtRatioPct: stock.debtRatioPct ?? null,
     currentRatioPct: stock.currentRatioPct ?? lastLiq?.currentRatioPct ?? null,
     quickRatioPct: stock.quickRatioPct ?? lastLiq?.quickRatioPct ?? null,

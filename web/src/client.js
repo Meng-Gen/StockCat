@@ -156,6 +156,7 @@ const els = {
   detailRangeFill: document.getElementById("detailRangeFill"),
   detailRangeMarker: document.getElementById("detailRangeMarker"),
   tileRoe: document.getElementById("tileRoe"),
+  tileRoic: document.getElementById("tileRoic"),
   tileRoa: document.getElementById("tileRoa"),
   tileRos: document.getElementById("tileRos"),
   tileAto: document.getElementById("tileAto"),
@@ -563,6 +564,14 @@ const FILTER_METRICS = {
     step: "0.5",
     suggestions: () => [10, 15, 20, 30],
   },
+  roicPct: {
+    label: "ROIC%",
+    unit: "%",
+    defaultOp: ">=",
+    aliases: ["roic"],
+    step: "0.5",
+    suggestions: () => [8, 12, 15, 20],
+  },
   roa: {
     label: "ROA%",
     unit: "%",
@@ -912,6 +921,15 @@ function getStockMetricValue(stock, field) {
     const d = getLatestDupont(stock);
     return d?.roe ?? stock.roePct ?? null;
   }
+  if (field === "roicPct") {
+    if (stock.roicPct !== undefined && stock.roicPct !== null) return stock.roicPct;
+    const list = stock.roicSeries;
+    if (Array.isArray(list) && list.length) {
+      const last = list[list.length - 1];
+      return last?.ttmRoicPct ?? last?.roicPct ?? null;
+    }
+    return null;
+  }
   if (field === "roa") return getLatestDupont(stock)?.roa ?? null;
   if (field === "ros") {
     const d = getLatestDupont(stock);
@@ -1243,7 +1261,7 @@ function renderTable() {
   if (!state.filtered.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 16;
+    td.colSpan = 17;
     td.className = "empty-cell";
     td.textContent = "No stocks match your current filters.";
     tr.appendChild(td);
@@ -1314,10 +1332,13 @@ function renderTable() {
     const quickWarn = quickVal !== null && quickVal !== undefined && Number.isFinite(Number(quickVal)) && Number(quickVal) < 100;
     const fcfVal = getStockMetricValue(s, "freeCashFlowBn");
     const fcfWarn = fcfVal !== null && fcfVal !== undefined && Number.isFinite(Number(fcfVal)) && Number(fcfVal) < 0;
+    const roicVal = getStockMetricValue(s, "roicPct");
+    const roicWarn = isNumWarn(roicVal, (v) => v < 0);
 
     const cells = [
       { text: fmtNum(s.closePrice), cls: `num ${signClass(s.spread)}` },
       { text: fmtNum(getStockMetricValue(s, "roe"), "%"), cls: "num" },
+      { text: fmtNum(roicVal, "%"), cls: `num${roicWarn ? " cell-warning" : ""}`, title: roicWarn ? "Negative ROIC (< 0%)" : "" },
       { text: fmtNum(getStockMetricValue(s, "roa"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "ros"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "ato"), "%"), cls: "num" },
@@ -1352,7 +1373,7 @@ function renderTable() {
   if (state.filtered.length > visible.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 16;
+    td.colSpan = 17;
     td.style.textAlign = "center";
     td.style.padding = "10px";
     const moreBtn = document.createElement("button");
@@ -1388,6 +1409,11 @@ function renderMetricTiles(stock) {
   if (!stock) return;
   const dupont = getLatestDupont(stock);
   els.tileRoe.textContent = fmtNum(getStockMetricValue(stock, "roe"), "%");
+  if (els.tileRoic) {
+    const roicVal = getStockMetricValue(stock, "roicPct");
+    els.tileRoic.textContent = fmtNum(roicVal, "%");
+    applyTileWarning(els.tileRoic, isNumWarn(roicVal, (v) => v < 0), "Negative ROIC (< 0%)");
+  }
   els.tileRoa.textContent = fmtNum(getStockMetricValue(stock, "roa"), "%");
   els.tileRos.textContent = fmtNum(getStockMetricValue(stock, "ros"), "%");
   els.tileAto.textContent = fmtNum(getStockMetricValue(stock, "ato"), "%");
@@ -1769,6 +1795,14 @@ const SERIES_EXPLANATIONS = {
     short: "Net Income / Equity",
     full: "Return on Equity = Net Income / Shareholders' Equity (Net Margin × Asset Turnover × Equity Multiplier).",
   },
+  "TTM ROIC (%)": {
+    short: "TTM NOPAT / Avg Invested Capital",
+    full: "Trailing 12-month Return on Invested Capital = sum of last 4 quarters' NOPAT / average Invested Capital (Equity + Interest-bearing Debt − Cash).",
+  },
+  "Quarterly Ann. ROIC (%)": {
+    short: "Quarterly NOPAT × 4 / Avg IC",
+    full: "Annualized quarterly Return on Invested Capital = Operating Income × (1 − effective tax rate) × 4 / average Invested Capital. Tax rate is clamped to [0%, 40%] with a 20% fallback.",
+  },
   "ROA (%)": {
     short: "Net Income / Total Assets",
     full: "Return on Assets = Net Income / Total Assets (Net Margin × Asset Turnover).",
@@ -2016,7 +2050,7 @@ function renderChart(stock) {
 
   const active = state.activeChart;
   const showInfoBar = [
-    "dupont", "structure", "liquidity", "nonop", "revenue",
+    "dupont", "roic", "structure", "liquidity", "nonop", "revenue",
     "cashflow", "ccc", "eval", "capital", "strategy", "daily",
   ].includes(active);
   els.dupontControls.classList.toggle("hidden", !showInfoBar);
@@ -2142,6 +2176,65 @@ function renderChart(stock) {
             ticks: { color: "#a78bfa", callback: (v) => `${v}x` },
             grid: { drawOnChartArea: false },
             title: { display: true, text: "Equity Multiplier (x)", color: "#a78bfa", font: { size: 10 } },
+          },
+        },
+      },
+    });
+  } else if (active === "roic") {
+    const series = stock.roicSeries || [];
+    const latest = series[series.length - 1];
+    if (latest) {
+      els.dupontFormula.innerHTML =
+        `${tip("TTM ROIC", "Trailing 12-month NOPAT / Avg Invested Capital (Equity + Interest-bearing Debt − Cash)")} <strong>${fmtNum(latest.ttmRoicPct, "%")}</strong> · ` +
+        `${tip("Q Ann. ROIC", "Latest quarter NOPAT × 4 / Avg Invested Capital")} <strong>${fmtNum(latest.roicPct, "%")}</strong> · ` +
+        `${tip("Q NOPAT", "Operating Income × (1 − effective tax rate) in 100M TWD")} <strong>${fmtNum(latest.nopatBn)}</strong> · ` +
+        `${tip("Invested Capital", "Total Equity + Interest-bearing Debt − Cash in 100M TWD")} <strong>${fmtNum(latest.investedCapitalBn)}</strong> · ${latest.date}`;
+    } else {
+      els.dupontFormula.textContent = "No ROIC data yet — click Sync to compute (not applicable to banks/insurers).";
+    }
+
+    state.chartInstance = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: series.map((d) => d.date),
+        datasets: [
+          {
+            label: "TTM ROIC (%)",
+            data: series.map((d) => d.ttmRoicPct),
+            borderColor: "#38bdf8",
+            backgroundColor: "#38bdf8",
+            pointStyle: "circle",
+            pointRadius: 5.5,
+            pointHoverRadius: 7.5,
+            tension: 0,
+          },
+          {
+            label: "Quarterly Ann. ROIC (%)",
+            data: series.map((d) => d.roicPct),
+            borderColor: "#34d399",
+            backgroundColor: "#34d399",
+            pointStyle: "rect",
+            pointRadius: 4.5,
+            pointHoverRadius: 6.5,
+            borderDash: [4, 4],
+            tension: 0,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: buildChartPlugins({
+          legend: { labels: { color: "#cbd5e1", usePointStyle: true } },
+          labelFormatter: (item) => `${item.dataset.label}: ${fmtNum(item.parsed.y, "%")}`,
+        }),
+        scales: {
+          x: commonScales.x,
+          y: {
+            ticks: { color: "#94a3b8", callback: (v) => `${v}%` },
+            grid: { color: "rgba(148,163,184,0.1)" },
+            title: { display: true, text: "ROIC (%)", color: "#94a3b8", font: { size: 10 } },
           },
         },
       },
