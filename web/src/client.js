@@ -2052,7 +2052,51 @@ function buildChartPlugins({ usePointStyle = false, labelFormatter = null } = {}
   };
 }
 
+let lastChartKey = "";
+let lastChartContext = "";
+
 function renderChart(stock) {
+  const chartKey = [
+    stock?.symbol || "",
+    stock?._summary ? "s" : "f",
+    stock?.updatedAt || "",
+    state.activeChart,
+    state.dupontPeriod,
+    state.revenueMode,
+    state.capitalMode,
+    state.strategyMode,
+    state.dailyRange,
+  ].join("|");
+  if (state.chartInstance && chartKey === lastChartKey) {
+    return;
+  }
+  const chartContext = [
+    stock?.symbol || "",
+    state.activeChart,
+    state.dupontPeriod,
+    state.revenueMode,
+    state.capitalMode,
+    state.strategyMode,
+    state.dailyRange,
+  ].join("|");
+  const isSameContextRefresh = Boolean(state.chartInstance) && chartContext === lastChartContext;
+  lastChartKey = chartKey;
+  lastChartContext = chartContext;
+
+  const prevAnimation = Chart.defaults.animation;
+  if (isSameContextRefresh) {
+    Chart.defaults.animation = false;
+  }
+  try {
+    renderChartInner(stock);
+  } finally {
+    if (isSameContextRefresh) {
+      Chart.defaults.animation = prevAnimation;
+    }
+  }
+}
+
+function renderChartInner(stock) {
   hideLegendTip();
   if (state.chartInstance) {
     state.chartInstance.destroy();
