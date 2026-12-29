@@ -1643,13 +1643,24 @@ async function ensureStockDetail(stock) {
 let hydrateTimer = null;
 const hydratingSymbols = new Set();
 const attemptedHydrate = new Set();
+const AUTO_HYDRATE_STALE_MS = 24 * 60 * 60 * 1000;
+
+function needsAutoHydrate(stock) {
+  if (!stock) return false;
+  if (!stock.fundamentalsLive) return true;
+  // Use Array.isArray rather than length so banks/insurers (roicSeries: []) don't re-sync every click.
+  if (!Array.isArray(stock.roicSeries)) return true;
+  const updatedMs = stock.updatedAt ? Date.parse(stock.updatedAt) : NaN;
+  if (!Number.isFinite(updatedMs) || Date.now() - updatedMs > AUTO_HYDRATE_STALE_MS) return true;
+  return false;
+}
 
 function scheduleAutoHydrate(stock) {
   if (hydrateTimer) {
     clearTimeout(hydrateTimer);
     hydrateTimer = null;
   }
-  if (!stock || stock.fundamentalsLive || hydratingSymbols.has(stock.symbol) || attemptedHydrate.has(stock.symbol)) {
+  if (!needsAutoHydrate(stock) || hydratingSymbols.has(stock.symbol) || attemptedHydrate.has(stock.symbol)) {
     if (els.syncCurrentBtn && !hydratingSymbols.has(state.selectedSymbol)) {
       els.syncCurrentBtn.disabled = false;
       els.syncCurrentBtn.textContent = "↻ Sync";

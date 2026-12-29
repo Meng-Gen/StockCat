@@ -2064,6 +2064,17 @@ app.get("/api/stocks/:symbol/reports/pdf", async (req, res) => {
 const hydrateInFlight = new Map();
 const hydrateTimestamps = [];
 const MAX_HYDRATES_PER_HOUR = 45;
+const AUTO_HYDRATE_STALE_MS = 24 * 60 * 60 * 1000;
+
+function needsAutoHydrate(stock) {
+  if (!stock) return false;
+  if (!stock.fundamentalsLive) return true;
+  // Use Array.isArray rather than length so banks/insurers (roicSeries: []) don't re-sync every click.
+  if (!Array.isArray(stock.roicSeries)) return true;
+  const updatedMs = stock.updatedAt ? Date.parse(stock.updatedAt) : NaN;
+  if (!Number.isFinite(updatedMs) || Date.now() - updatedMs > AUTO_HYDRATE_STALE_MS) return true;
+  return false;
+}
 
 app.post("/api/stocks/:symbol/hydrate", async (req, res) => {
   try {
@@ -2080,7 +2091,7 @@ app.post("/api/stocks/:symbol/hydrate", async (req, res) => {
     if (!existing) {
       return res.status(404).json({ error: "Symbol is not in the tracked universe." });
     }
-    if (existing.fundamentalsLive) {
+    if (!needsAutoHydrate(existing)) {
       return res.json({ stock: existing, hydrated: false });
     }
 
