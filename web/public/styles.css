@@ -309,8 +309,9 @@ body {
 }
 
 .results-sidebar.expanded {
-  width: var(--sidebar-expanded-w, min(1320px, 96vw));
-  box-shadow: 16px 0 44px rgba(2, 6, 23, 0.62);
+  width: var(--sidebar-expanded-w, 100vw);
+  border-right: none;
+  box-shadow: 0 0 0 rgba(0, 0, 0, 0);
 }
 
 /* Compact Mode: Antigravity-style vertical ticker rail */

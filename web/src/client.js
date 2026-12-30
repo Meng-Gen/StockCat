@@ -3680,10 +3680,9 @@ els.resultsCollapseBtn.addEventListener("click", (e) => {
 });
 const SIDEBAR_WIDTH_STORAGE_KEY = "stockcat.sidebarExpandedWidth";
 const SIDEBAR_MIN_WIDTH = 520;
-const SIDEBAR_MAX_WIDTH = 1680;
 
 function clampSidebarWidth(width) {
-  const maxAllowed = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.floor(window.innerWidth * 0.96)));
+  const maxAllowed = Math.max(SIDEBAR_MIN_WIDTH, window.innerWidth);
   const minAllowed = Math.min(SIDEBAR_MIN_WIDTH, maxAllowed);
   return Math.max(minAllowed, Math.min(maxAllowed, Math.round(width)));
 }
