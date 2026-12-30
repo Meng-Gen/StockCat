@@ -1035,6 +1035,67 @@ body {
   background: rgba(56, 189, 248, 0.15);
 }
 
+/* Frozen left identity columns (★/↻, Symbol, Name) */
+.stock-table thead th:nth-child(1),
+.stock-table tbody td:not([colspan]):nth-child(1) {
+  position: sticky;
+  left: 0;
+  width: 58px;
+  min-width: 58px;
+  max-width: 58px;
+  background: var(--surface);
+}
+
+.stock-table thead th:nth-child(2),
+.stock-table tbody td:not([colspan]):nth-child(2) {
+  position: sticky;
+  left: 58px;
+  width: 96px;
+  min-width: 96px;
+  max-width: 96px;
+  background: var(--surface);
+}
+
+.stock-table thead th:nth-child(3),
+.stock-table tbody td:not([colspan]):nth-child(3) {
+  position: sticky;
+  left: 154px;
+  min-width: 96px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--surface);
+  box-shadow: inset -1px 0 0 var(--border);
+}
+
+.stock-table thead th:nth-child(1),
+.stock-table thead th:nth-child(2),
+.stock-table thead th:nth-child(3) {
+  z-index: 7;
+}
+
+.stock-table thead th:nth-child(3) {
+  box-shadow: inset -1px 0 0 var(--border), inset 0 -1px 0 var(--border);
+}
+
+.stock-table tbody td:not([colspan]):nth-child(1),
+.stock-table tbody td:not([colspan]):nth-child(2),
+.stock-table tbody td:not([colspan]):nth-child(3) {
+  z-index: 3;
+}
+
+.stock-table tbody tr:hover td:not([colspan]):nth-child(1),
+.stock-table tbody tr:hover td:not([colspan]):nth-child(2),
+.stock-table tbody tr:hover td:not([colspan]):nth-child(3) {
+  background: #142233;
+}
+
+.stock-table tbody tr.selected td:not([colspan]):nth-child(1),
+.stock-table tbody tr.selected td:not([colspan]):nth-child(2),
+.stock-table tbody tr.selected td:not([colspan]):nth-child(3) {
+  background: #173046;
+}
+
 .empty-cell {
   text-align: center;
   color: var(--muted);
@@ -1044,10 +1105,15 @@ body {
 .star-btn {
   background: none;
   border: none;
-  color: #475569;
+  color: #8ea0b8;
   font-size: 16px;
   cursor: pointer;
   padding: 2px 4px;
+  transition: color 0.12s;
+}
+
+.star-btn:hover {
+  color: var(--text);
 }
 
 .star-btn.active {
@@ -1353,14 +1419,14 @@ body {
 }
 
 .tab.tab-muted {
-  background: rgba(15, 23, 42, 0.45);
-  color: #64748b;
-  border-color: rgba(100, 116, 139, 0.32);
+  background: rgba(15, 23, 42, 0.55);
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.35);
 }
 
 .tab.tab-muted:hover {
-  color: #94a3b8;
-  border-color: rgba(148, 163, 184, 0.55);
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.65);
 }
 
 .tab.tab-muted.active {
@@ -1580,6 +1646,17 @@ body {
   }
   .save-preset-form input {
     flex: 1;
+  }
+  .stock-table thead th:nth-child(3),
+  .stock-table tbody td:not([colspan]):nth-child(3) {
+    position: static;
+    box-shadow: none;
+  }
+  .stock-table tbody td:not([colspan]):nth-child(2) {
+    box-shadow: inset -1px 0 0 var(--border);
+  }
+  .stock-table thead th:nth-child(2) {
+    box-shadow: inset -1px 0 0 var(--border), inset 0 -1px 0 var(--border);
   }
 }
 

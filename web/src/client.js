@@ -3817,4 +3817,21 @@ async function initApp() {
   await stocksPromise;
 }
 
+function syncTopbarHeight() {
+  const topbar = document.querySelector(".topbar");
+  if (!topbar) return;
+  const apply = () => {
+    const h = Math.ceil(topbar.getBoundingClientRect().height);
+    if (h > 0) document.documentElement.style.setProperty("--topbar-h", `${h}px`);
+  };
+  apply();
+  if (typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(apply);
+    ro.observe(topbar);
+  } else {
+    window.addEventListener("resize", apply);
+  }
+}
+
+syncTopbarHeight();
 initApp();
