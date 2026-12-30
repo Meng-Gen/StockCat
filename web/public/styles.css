@@ -309,6 +309,7 @@ body {
 }
 
 .results-sidebar.expanded {
+  top: 0;
   width: var(--sidebar-expanded-w, 100vw);
   border-right: none;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
