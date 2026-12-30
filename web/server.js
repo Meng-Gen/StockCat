@@ -1350,14 +1350,21 @@ async function fetchWholeMarketCatalogFromOpenApi() {
     }
   }
 
-  // Bulk approximate ROIC% from TWSE/TPEx _ci statements:
-  //   YTD Annualized NOPAT / (Total Equity + Non-current Liabilities)
-  //   Cash & short-term debt are not broken out in OpenAPI, so FinMind sync overrides this with exact ROIC.
+  // Bulk fundamentals from TWSE/TPEx _ci statements (zero extra HTTP calls):
+  //   Fills ROIC% (approx), ROE%, ROA%, ROS%, ATO%, EM, Debt%, Curr%, margins & annualized EPS
+  //   for all ~1,956 _ci stocks until exact FinMind sync overrides them.
   const bulkEffTax = (tax, pt) => {
     if (tax === null || tax === undefined || pt === null || pt === undefined || pt <= 0) return 0.2;
     return Math.min(0.4, Math.max(0, tax / pt));
   };
-  const applyBulkRoic = (incRows, bsRows, symKey, quarterKey) => {
+  const qEndDate = (rocYr, q) => {
+    const yr = parseNum(rocYr);
+    if (!yr || !q || q < 1 || q > 4) return null;
+    const adYr = yr < 1900 ? yr + 1911 : yr;
+    const mmdd = ["03-31", "06-30", "09-30", "12-31"][q - 1];
+    return `${adYr}-${mmdd}`;
+  };
+  const applyBulkFinancials = (incRows, bsRows, symKey, yearKey, quarterKey) => {
     if (!Array.isArray(incRows) || !Array.isArray(bsRows)) return;
     const bsBySym = new Map();
     for (const r of bsRows) {
@@ -1371,27 +1378,76 @@ async function fetchWholeMarketCatalogFromOpenApi() {
       const b = bsBySym.get(sym);
       if (!b) continue;
       const q = parseNum(r[quarterKey]);
+      if (!q || q < 1 || q > 4) continue;
+      const annFactor = 4 / q;
+      const periodDate = qEndDate(r[yearKey], q) || `${new Date().getUTCFullYear()}-Q${q}`;
+
+      const rev = parseNum(r["營業收入"]);
+      const gp = parseNum(r["營業毛利（毛損）淨額"]) ?? parseNum(r["營業毛利（毛損）"]);
       const op = parseNum(r["營業利益（損失）"]);
       const pt = parseNum(r["稅前淨利（淨損）"]);
       const tx = parseNum(r["所得稅費用（利益）"]);
-      const eq = parseNum(b["權益總計"]);
+      const ni = parseNum(r["本期淨利（淨損）"]);
+      const eps = parseNum(r["基本每股盈餘（元）"]);
+
+      const ca = parseNum(b["流動資產"]);
+      const assets = parseNum(b["資產總計"]);
+      const cl = parseNum(b["流動負債"]);
       const ncl = parseNum(b["非流動負債"]) ?? 0;
-      if (op === null || eq === null || !q || q < 1 || q > 4) continue;
-      const ic = eq + ncl;
-      if (ic <= 0) continue;
-      const nopatAnn = op * (1 - bulkEffTax(tx, pt)) * (4 / q);
-      const val = Number(((nopatAnn / ic) * 100).toFixed(2));
-      if (Number.isFinite(val)) {
-        entry.roicPct = val;
-        entry.roicIsApprox = true;
+      const liab = parseNum(b["負債總計"]);
+      const eq = parseNum(b["權益總計"]);
+
+      if (op !== null && eq !== null && eq + ncl > 0) {
+        const nopatAnn = op * (1 - bulkEffTax(tx, pt)) * annFactor;
+        const val = Number(((nopatAnn / (eq + ncl)) * 100).toFixed(2));
+        if (Number.isFinite(val)) {
+          entry.roicPct = val;
+          entry.roicIsApprox = true;
+        }
+      }
+      if (rev && rev > 0) {
+        if (gp !== null) entry.grossMarginPct = Number(((gp / rev) * 100).toFixed(2));
+        if (op !== null) entry.operatingMarginPct = Number(((op / rev) * 100).toFixed(2));
+        if (ni !== null) entry.netMarginPct = Number(((ni / rev) * 100).toFixed(2));
+      }
+      if (eps !== null) {
+        entry.ttmEps = Number((eps * annFactor).toFixed(2));
+      }
+      if (assets && assets > 0) {
+        if (liab !== null) {
+          entry.debtRatioPct = Number(((liab / assets) * 100).toFixed(2));
+        }
+      }
+      if (ca !== null && cl && cl > 0) {
+        entry.currentRatioPct = Number(((ca / cl) * 100).toFixed(1));
+      }
+      if (ni !== null && eq && eq > 0) {
+        entry.roePct = Number((((ni * annFactor) / eq) * 100).toFixed(2));
+      }
+      if (rev && rev > 0 && ni !== null && assets && assets > 0 && eq && eq > 0) {
+        const niAnn = ni * annFactor;
+        const revAnn = rev * annFactor;
+        entry.dupont = {
+          quarterly: [
+            {
+              date: periodDate,
+              roe: Number(((niAnn / eq) * 100).toFixed(2)),
+              roa: Number(((niAnn / assets) * 100).toFixed(2)),
+              ros: Number(((ni / rev) * 100).toFixed(2)),
+              ato: Number(((revAnn / assets) * 100).toFixed(2)),
+              equity_multiplier: Number((assets / eq).toFixed(2)),
+            },
+          ],
+          yearly: [],
+        };
       }
     }
   };
   if (twseIncRes.status === "fulfilled" && twseBsRes.status === "fulfilled") {
-    applyBulkRoic(twseIncRes.value, twseBsRes.value, "公司代號", "季別");
+    applyBulkFinancials(twseIncRes.value, twseBsRes.value, "公司代號", "年度", "季別");
   }
   if (tpexIncRes.status === "fulfilled" && tpexBsRes.status === "fulfilled") {
-    applyBulkRoic(tpexIncRes.value, tpexBsRes.value, "SecuritiesCompanyCode", "Season");
+    applyBulkFinancials(tpexIncRes.value, tpexBsRes.value, "SecuritiesCompanyCode", "Year", "Season");
   }
 
   return map;
@@ -1402,6 +1458,7 @@ function mergeCatalogEntry(prev, fresh) {
   if (!fresh) return prev;
   const hasFreshPrice = fresh.closePrice !== null && fresh.closePrice !== undefined;
   const hasFreshRoic = fresh.roicPct !== null && fresh.roicPct !== undefined;
+  const hasFreshDupont = Boolean(fresh.dupont?.quarterly?.length);
   return {
     ...prev,
     ...fresh,
@@ -1418,6 +1475,14 @@ function mergeCatalogEntry(prev, fresh) {
     dividendYieldPct: fresh.dividendYieldPct ?? prev.dividendYieldPct,
     revenueYoyPct: fresh.revenueYoyPct ?? prev.revenueYoyPct,
     revenueMomPct: fresh.revenueMomPct ?? prev.revenueMomPct,
+    grossMarginPct: fresh.grossMarginPct ?? prev.grossMarginPct,
+    operatingMarginPct: fresh.operatingMarginPct ?? prev.operatingMarginPct,
+    netMarginPct: fresh.netMarginPct ?? prev.netMarginPct,
+    ttmEps: fresh.ttmEps ?? prev.ttmEps,
+    roePct: fresh.roePct ?? prev.roePct,
+    debtRatioPct: fresh.debtRatioPct ?? prev.debtRatioPct,
+    currentRatioPct: fresh.currentRatioPct ?? prev.currentRatioPct,
+    dupont: hasFreshDupont ? fresh.dupont : prev.dupont,
     roicPct: hasFreshRoic ? fresh.roicPct : prev.roicPct,
     roicIsApprox: hasFreshRoic ? Boolean(fresh.roicIsApprox) : Boolean(prev.roicIsApprox),
     updatedAt: fresh.updatedAt || prev.updatedAt,
@@ -1517,8 +1582,25 @@ function mergeStoredWithCatalog(stored, cat) {
     merged.dividendYieldPct = cat.dividendYieldPct;
   }
   if (!merged.fundamentalsLive) {
-    if (cat.revenueYoyPct !== null) merged.revenueYoyPct = cat.revenueYoyPct;
-    if (cat.revenueMomPct !== null) merged.revenueMomPct = cat.revenueMomPct;
+    if (cat.revenueYoyPct !== null && cat.revenueYoyPct !== undefined) merged.revenueYoyPct = cat.revenueYoyPct;
+    if (cat.revenueMomPct !== null && cat.revenueMomPct !== undefined) merged.revenueMomPct = cat.revenueMomPct;
+    if (cat.grossMarginPct !== null && cat.grossMarginPct !== undefined) merged.grossMarginPct = cat.grossMarginPct;
+    if (cat.operatingMarginPct !== null && cat.operatingMarginPct !== undefined) merged.operatingMarginPct = cat.operatingMarginPct;
+    if (cat.netMarginPct !== null && cat.netMarginPct !== undefined) merged.netMarginPct = cat.netMarginPct;
+    if (cat.ttmEps !== null && cat.ttmEps !== undefined) merged.ttmEps = cat.ttmEps;
+    if (cat.roePct !== null && cat.roePct !== undefined) merged.roePct = cat.roePct;
+    if (cat.debtRatioPct !== null && cat.debtRatioPct !== undefined) merged.debtRatioPct = cat.debtRatioPct;
+    if (cat.currentRatioPct !== null && cat.currentRatioPct !== undefined) merged.currentRatioPct = cat.currentRatioPct;
+    if (!merged.dupont?.quarterly?.length && cat.dupont?.quarterly?.length) {
+      merged.dupont = cat.dupont;
+    }
+  } else if (
+    (merged.currentRatioPct === null || merged.currentRatioPct === undefined) &&
+    !merged.liquidityRatios?.length &&
+    cat.currentRatioPct !== null &&
+    cat.currentRatioPct !== undefined
+  ) {
+    merged.currentRatioPct = cat.currentRatioPct;
   }
   if (!Array.isArray(merged.roicSeries) && cat.roicPct !== null && cat.roicPct !== undefined) {
     merged.roicPct = cat.roicPct;
