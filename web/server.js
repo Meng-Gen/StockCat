@@ -1005,6 +1005,7 @@ async function syncSingleSymbolFromLive(symbol, existingDoc = null) {
     netMarginPct: latestQ?.netMarginPct ?? existingDoc?.netMarginPct ?? null,
     roePct,
     roicPct: roicPctLatest ?? existingDoc?.roicPct ?? null,
+    roicIsApprox: false,
     roicSeries: roicSeries.length ? roicSeries.slice(-12) : (existingDoc?.roicSeries || []),
     debtRatioPct,
     ttmEps,
@@ -1183,6 +1184,10 @@ async function fetchWholeMarketCatalogFromOpenApi() {
     tpexValRes,
     twseRevRes,
     tpexRevRes,
+    twseIncRes,
+    twseBsRes,
+    tpexIncRes,
+    tpexBsRes,
   ] = await Promise.allSettled([
     fetchJsonWithTimeout("https://openapi.twse.com.tw/v1/opendata/t187ap03_L", 25000),
     fetchJsonWithTimeout("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O", 25000),
@@ -1192,6 +1197,10 @@ async function fetchWholeMarketCatalogFromOpenApi() {
     fetchJsonWithTimeout("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis", 25000),
     fetchJsonWithTimeout("https://openapi.twse.com.tw/v1/opendata/t187ap05_L", 25000),
     fetchJsonWithTimeout("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O", 25000),
+    fetchJsonWithTimeout("https://openapi.twse.com.tw/v1/opendata/t187ap06_L_ci", 25000),
+    fetchJsonWithTimeout("https://openapi.twse.com.tw/v1/opendata/t187ap07_L_ci", 25000),
+    fetchJsonWithTimeout("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap06_O_ci", 25000),
+    fetchJsonWithTimeout("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap07_O_ci", 25000),
   ]);
 
   const map = new Map();
@@ -1223,6 +1232,7 @@ async function fetchWholeMarketCatalogFromOpenApi() {
         netMarginPct: null,
         roePct: null,
         roicPct: null,
+        roicIsApprox: false,
         debtRatioPct: null,
         ttmEps: null,
         latestCashDividend: null,
@@ -1340,6 +1350,50 @@ async function fetchWholeMarketCatalogFromOpenApi() {
     }
   }
 
+  // Bulk approximate ROIC% from TWSE/TPEx _ci statements:
+  //   YTD Annualized NOPAT / (Total Equity + Non-current Liabilities)
+  //   Cash & short-term debt are not broken out in OpenAPI, so FinMind sync overrides this with exact ROIC.
+  const bulkEffTax = (tax, pt) => {
+    if (tax === null || tax === undefined || pt === null || pt === undefined || pt <= 0) return 0.2;
+    return Math.min(0.4, Math.max(0, tax / pt));
+  };
+  const applyBulkRoic = (incRows, bsRows, symKey, quarterKey) => {
+    if (!Array.isArray(incRows) || !Array.isArray(bsRows)) return;
+    const bsBySym = new Map();
+    for (const r of bsRows) {
+      const sym = String(r[symKey] || "").trim();
+      if (sym) bsBySym.set(sym, r);
+    }
+    for (const r of incRows) {
+      const sym = String(r[symKey] || "").trim();
+      const entry = map.get(sym);
+      if (!entry) continue;
+      const b = bsBySym.get(sym);
+      if (!b) continue;
+      const q = parseNum(r[quarterKey]);
+      const op = parseNum(r["營業利益（損失）"]);
+      const pt = parseNum(r["稅前淨利（淨損）"]);
+      const tx = parseNum(r["所得稅費用（利益）"]);
+      const eq = parseNum(b["權益總計"]);
+      const ncl = parseNum(b["非流動負債"]) ?? 0;
+      if (op === null || eq === null || !q || q < 1 || q > 4) continue;
+      const ic = eq + ncl;
+      if (ic <= 0) continue;
+      const nopatAnn = op * (1 - bulkEffTax(tx, pt)) * (4 / q);
+      const val = Number(((nopatAnn / ic) * 100).toFixed(2));
+      if (Number.isFinite(val)) {
+        entry.roicPct = val;
+        entry.roicIsApprox = true;
+      }
+    }
+  };
+  if (twseIncRes.status === "fulfilled" && twseBsRes.status === "fulfilled") {
+    applyBulkRoic(twseIncRes.value, twseBsRes.value, "公司代號", "季別");
+  }
+  if (tpexIncRes.status === "fulfilled" && tpexBsRes.status === "fulfilled") {
+    applyBulkRoic(tpexIncRes.value, tpexBsRes.value, "SecuritiesCompanyCode", "Season");
+  }
+
   return map;
 }
 
@@ -1347,6 +1401,7 @@ function mergeCatalogEntry(prev, fresh) {
   if (!prev) return fresh;
   if (!fresh) return prev;
   const hasFreshPrice = fresh.closePrice !== null && fresh.closePrice !== undefined;
+  const hasFreshRoic = fresh.roicPct !== null && fresh.roicPct !== undefined;
   return {
     ...prev,
     ...fresh,
@@ -1363,6 +1418,8 @@ function mergeCatalogEntry(prev, fresh) {
     dividendYieldPct: fresh.dividendYieldPct ?? prev.dividendYieldPct,
     revenueYoyPct: fresh.revenueYoyPct ?? prev.revenueYoyPct,
     revenueMomPct: fresh.revenueMomPct ?? prev.revenueMomPct,
+    roicPct: hasFreshRoic ? fresh.roicPct : prev.roicPct,
+    roicIsApprox: hasFreshRoic ? Boolean(fresh.roicIsApprox) : Boolean(prev.roicIsApprox),
     updatedAt: fresh.updatedAt || prev.updatedAt,
   };
 }
@@ -1463,6 +1520,10 @@ function mergeStoredWithCatalog(stored, cat) {
     if (cat.revenueYoyPct !== null) merged.revenueYoyPct = cat.revenueYoyPct;
     if (cat.revenueMomPct !== null) merged.revenueMomPct = cat.revenueMomPct;
   }
+  if (!Array.isArray(merged.roicSeries) && cat.roicPct !== null && cat.roicPct !== undefined) {
+    merged.roicPct = cat.roicPct;
+    merged.roicIsApprox = Boolean(cat.roicIsApprox);
+  }
   return merged;
 }
 
@@ -1498,6 +1559,7 @@ function buildStockSummary(stock) {
     netMarginPct: stock.netMarginPct ?? null,
     roePct: stock.roePct ?? null,
     roicPct: stock.roicPct ?? null,
+    roicIsApprox: Boolean(stock.roicIsApprox),
     debtRatioPct: stock.debtRatioPct ?? null,
     currentRatioPct: stock.currentRatioPct ?? lastLiq?.currentRatioPct ?? null,
     quickRatioPct: stock.quickRatioPct ?? lastLiq?.quickRatioPct ?? null,

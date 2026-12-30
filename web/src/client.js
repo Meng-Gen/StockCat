@@ -1333,11 +1333,17 @@ function renderTable() {
     const fcfVal = getStockMetricValue(s, "freeCashFlowBn");
     const fcfWarn = fcfVal !== null && fcfVal !== undefined && Number.isFinite(Number(fcfVal)) && Number(fcfVal) < 0;
     const roicVal = getStockMetricValue(s, "roicPct");
+    const roicApprox = Boolean(s.roicIsApprox) && roicVal !== null && roicVal !== undefined;
     const roicWarn = isNumWarn(roicVal, (v) => v < 0);
+    const roicText = roicApprox ? `~${fmtNum(roicVal, "%")}` : fmtNum(roicVal, "%");
+    const roicTitle = [
+      roicWarn ? "Negative ROIC (< 0%)" : "",
+      roicApprox ? "Bulk OpenAPI estimate (excludes cash & short-term debt). Click or Sync for exact FinMind ROIC." : "",
+    ].filter(Boolean).join(" · ");
 
     const cells = [
       { text: fmtNum(s.closePrice), cls: `num ${signClass(s.spread)}` },
-      { text: fmtNum(roicVal, "%"), cls: `num${roicWarn ? " cell-warning" : ""}`, title: roicWarn ? "Negative ROIC (< 0%)" : "" },
+      { text: roicText, cls: `num${roicWarn ? " cell-warning" : ""}`, title: roicTitle },
       { text: fmtNum(getStockMetricValue(s, "roe"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "roa"), "%"), cls: "num" },
       { text: fmtNum(getStockMetricValue(s, "ros"), "%"), cls: "num" },
@@ -1411,8 +1417,17 @@ function renderMetricTiles(stock) {
   els.tileRoe.textContent = fmtNum(getStockMetricValue(stock, "roe"), "%");
   if (els.tileRoic) {
     const roicVal = getStockMetricValue(stock, "roicPct");
-    els.tileRoic.textContent = fmtNum(roicVal, "%");
-    applyTileWarning(els.tileRoic, isNumWarn(roicVal, (v) => v < 0), "Negative ROIC (< 0%)");
+    const roicApprox = Boolean(stock.roicIsApprox) && roicVal !== null && roicVal !== undefined;
+    const roicWarn = isNumWarn(roicVal, (v) => v < 0);
+    els.tileRoic.textContent = roicApprox ? `~${fmtNum(roicVal, "%")}` : fmtNum(roicVal, "%");
+    const roicTip = [
+      roicWarn ? "Negative ROIC (< 0%)" : "",
+      roicApprox ? "Bulk OpenAPI estimate (excludes cash & short-term debt). Sync for exact FinMind ROIC." : "",
+    ].filter(Boolean).join(" · ");
+    applyTileWarning(els.tileRoic, roicWarn, roicTip || "Negative ROIC (< 0%)");
+    if (!roicWarn && roicApprox) {
+      els.tileRoic.closest(".tile")?.setAttribute("title", roicTip);
+    }
   }
   els.tileRoa.textContent = fmtNum(getStockMetricValue(stock, "roa"), "%");
   els.tileRos.textContent = fmtNum(getStockMetricValue(stock, "ros"), "%");
