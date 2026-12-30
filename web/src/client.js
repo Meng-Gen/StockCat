@@ -3678,8 +3678,92 @@ els.resultsCollapseBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   setSidebarExpanded(false);
 });
+const SIDEBAR_WIDTH_STORAGE_KEY = "stockcat.sidebarExpandedWidth";
+const SIDEBAR_MIN_WIDTH = 520;
+const SIDEBAR_MAX_WIDTH = 1680;
+
+function clampSidebarWidth(width) {
+  const maxAllowed = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.floor(window.innerWidth * 0.96)));
+  const minAllowed = Math.min(SIDEBAR_MIN_WIDTH, maxAllowed);
+  return Math.max(minAllowed, Math.min(maxAllowed, Math.round(width)));
+}
+
+function applySavedSidebarWidth() {
+  try {
+    const raw = Number(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY));
+    if (Number.isFinite(raw) && raw > 0) {
+      els.resultsSidebar.style.setProperty("--sidebar-expanded-w", `${clampSidebarWidth(raw)}px`);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+applySavedSidebarWidth();
+
 if (els.sidebarEdgeCollapse) {
-  els.sidebarEdgeCollapse.addEventListener("click", () => setSidebarExpanded(false));
+  let dragStartX = 0;
+  let dragStartWidth = 0;
+  let didDrag = false;
+  let suppressNextClick = false;
+
+  els.sidebarEdgeCollapse.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || window.innerWidth <= 720) return;
+    dragStartX = e.clientX;
+    dragStartWidth = els.resultsSidebar.getBoundingClientRect().width;
+    didDrag = false;
+    els.sidebarEdgeCollapse.setPointerCapture(e.pointerId);
+    els.resultsSidebar.classList.add("resizing");
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - dragStartX;
+      if (Math.abs(dx) >= 4) didDrag = true;
+      if (!didDrag) return;
+      const nextWidth = clampSidebarWidth(dragStartWidth + dx);
+      els.resultsSidebar.style.setProperty("--sidebar-expanded-w", `${nextWidth}px`);
+    };
+
+    const onEnd = (ev) => {
+      els.sidebarEdgeCollapse.removeEventListener("pointermove", onMove);
+      els.sidebarEdgeCollapse.removeEventListener("pointerup", onEnd);
+      els.sidebarEdgeCollapse.removeEventListener("pointercancel", onEnd);
+      els.resultsSidebar.classList.remove("resizing");
+      if (els.sidebarEdgeCollapse.hasPointerCapture(ev.pointerId)) {
+        els.sidebarEdgeCollapse.releasePointerCapture(ev.pointerId);
+      }
+      if (didDrag) {
+        suppressNextClick = true;
+        const finalWidth = Math.round(els.resultsSidebar.getBoundingClientRect().width);
+        try {
+          localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(finalWidth));
+        } catch {
+          // ignore storage errors
+        }
+      }
+    };
+
+    els.sidebarEdgeCollapse.addEventListener("pointermove", onMove);
+    els.sidebarEdgeCollapse.addEventListener("pointerup", onEnd);
+    els.sidebarEdgeCollapse.addEventListener("pointercancel", onEnd);
+  });
+
+  els.sidebarEdgeCollapse.addEventListener("click", () => {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
+    setSidebarExpanded(false);
+  });
+
+  els.sidebarEdgeCollapse.addEventListener("dblclick", (e) => {
+    e.preventDefault();
+    els.resultsSidebar.style.removeProperty("--sidebar-expanded-w");
+    try {
+      localStorage.removeItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  });
 }
 if (els.sidebarMobileCloseBtn) {
   els.sidebarMobileCloseBtn.addEventListener("click", () => setSidebarExpanded(false));
